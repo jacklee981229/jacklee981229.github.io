@@ -1,0 +1,79 @@
+---
+// The frame Jack's dashboard tabs share, Board (/dashboard/) and Schedule (/dashboard/schedule/): the drifting colour
+// clouds, the top card with the tabs and its line, the login gate, and the glass every section is a pane of. Its look
+// is its own (T8, Jack: "脱离jackspace的框架…直接全部做成渐变玻璃样式"), the same in every theme (Base's `look`,
+// tokens.css's --dg-*), with only the site's menu bar kept, in glass too; so its top is its own, not PageTop. Each tab
+// draws its own sections in the slot, and writes the line under the title ([data-lede]) and the gate's words.
+import { flowStyle } from '../lib/flow.js';
+
+interface Props {
+  tab: 'board' | 'schedule';
+}
+
+const { tab } = Astro.props;
+const TABS = [
+  { key: 'board', href: '/dashboard/', label: 'Board' },
+  { key: 'schedule', href: '/dashboard/schedule/', label: 'Schedule' },
+] as const;
+---
+<div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="wrap page">
+  {/* One flow name for both tabs' tops, so moving between them keeps the top card in place. */}
+  <header class="glass top" style={flowStyle('/dashboard/')}>
+    <div class="top-row">
+      <h1 class="title">Dashboard</h1>
+      <nav class="switch tabs" aria-label="Dashboard tabs">
+        {TABS.map((t) => <a href={t.href} aria-current={t.key === tab ? 'page' : undefined}>{t.label}</a>)}
+      </nav>
+    </div>
+    <p class="lede" data-lede>Loading</p>
+  </header>
+  <p class="glass gate" data-gate>Loading<span class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></span></p>
+  <slot />
+</div>
+
+<style>
+  /* Look A of T8's prototypes ("Aurora", Jack's pick): four colour clouds drifting slowly behind (only decoration; the
+     states are in the sections), every section a pane of frosted glass, the ones with a state lit from their top. The
+     drift is this page's own slow movement, like the night sky's; with less motion asked for, it holds still. */
+  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .sky i { position: absolute; border-radius: 50%; background: radial-gradient(closest-side, var(--cloud) 30%, transparent); animation: dash-drift 26s ease-in-out infinite alternate; }
+  .sky i:nth-child(1) { --cloud: var(--dg-cloud-1); left: -26vw; top: -40vw; width: 84vw; height: 84vw; opacity: 0.6; }
+  .sky i:nth-child(2) { --cloud: var(--dg-cloud-2); right: -22vw; top: -6vh; width: 66vw; height: 66vw; opacity: 0.48; animation-duration: 31s; animation-direction: alternate-reverse; }
+  .sky i:nth-child(3) { --cloud: var(--dg-cloud-3); left: -16vw; top: 50vh; width: 64vw; height: 64vw; opacity: 0.4; animation-duration: 37s; }
+  .sky i:nth-child(4) { --cloud: var(--dg-cloud-4); right: -18vw; top: 58vh; width: 70vw; height: 70vw; opacity: 0.44; animation-duration: 29s; animation-direction: alternate-reverse; }
+  @keyframes dash-drift { to { transform: translate(6vw, 4vh) scale(1.12); } }
+  @media (prefers-reduced-motion: reduce) { .sky i { animation: none; } }
+
+  /* The site's menu bar, the one part of the site kept (D12), as a darker glass bar. Its theme button goes: the page
+     looks the same in every theme. */
+  :global(html[data-look='dashboard'] .site-header) { background: var(--dg-bar); backdrop-filter: blur(var(--dg-bar-blur)) saturate(150%); -webkit-backdrop-filter: blur(var(--dg-bar-blur)) saturate(150%); }
+  :global(html[data-look='dashboard'] .site-header .theme-btn) { display: none; }
+
+  /* A pane of glass: a faint white over the clouds, frosted, a fine edge and a bright top line. Global, as each tab's
+     own sections are panes too; one class only, so a tab's own rules always win over it. */
+  :global(.glass) { border: var(--hairline) solid var(--dg-glass-edge); border-radius: var(--radius-xl); background: linear-gradient(var(--dg-glass), var(--dg-glass)) var(--dg-veil);
+    box-shadow: inset 0 1px 0 var(--dg-glass-top), var(--dg-glass-shadow);
+    backdrop-filter: blur(var(--dg-glass-blur)) saturate(160%); -webkit-backdrop-filter: blur(var(--dg-glass-blur)) saturate(160%); }
+  /* A section's pane and its heading; a tab lights its own from the top (--lit). */
+  :global(.frame) { --lit: transparent; position: relative; isolation: isolate; overflow: hidden; min-width: 0; padding: var(--space-5) var(--space-5) var(--space-2); }
+  :global(.sec-h) { display: flex; gap: var(--space-3); align-items: baseline; margin: 0; padding-bottom: var(--space-3); border-bottom: var(--hairline) solid var(--rule); font-size: var(--text-lg); font-weight: 900; letter-spacing: -0.01em; }
+
+  .top { margin-bottom: var(--space-5); padding: var(--space-6) var(--space-7); }
+  .top-row { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); align-items: center; justify-content: space-between; }
+  .title { margin: 0; font-size: var(--dg-title); font-weight: 900; line-height: 1; letter-spacing: -0.03em; }
+  /* The tabs in the look of Done's switch: the glass's edge round a darker well. */
+  .tabs { border-color: var(--dg-glass-edge); background: var(--dg-well); }
+  .lede { margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-md); }
+  .lede[hidden] { display: none; }
+  /* Global: the tabs' scripts write these. */
+  .lede :global(.offline) { margin-right: var(--space-3); padding: 0.125rem var(--space-3); border-radius: var(--radius-pill); background: var(--dg-well); color: var(--ink); font-size: var(--text-sm); font-weight: 750; white-space: nowrap; }
+  .gate { margin: 0; padding: var(--space-6); font-weight: 650; }
+  .gate[hidden] { display: none; }
+
+  @media (max-width: 719px) {
+    .top { padding: var(--space-5); }
+    .title { font-size: var(--text-2xl); }
+    .gate { padding: var(--space-5); }
+  }
+</style>

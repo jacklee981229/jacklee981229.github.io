@@ -16,6 +16,10 @@ const MOST = { apps: 20, runs: 100, repos: 100, done: 2000, reminders: 20, expir
  *  doesn't know yet is kept as other, so a new kind on the laptop never stops its push. */
 const KIND_KEYS = KINDS.map((k) => k.key);
 const LONGEST_TEXT = 300;
+/** The Schedule tab's caps (the laptop's collect.py mirrors them as SCHEDULE_MOST, so a slip shows there first) and its
+ *  colours, 1 to TONES (tokens.css's --dg-sched-*). */
+export const SCHEDULE_MOST = { goals: 6, legend: 6, steps: 20, cards: 6, rows: 20, columns: 6 };
+export const TONES = 4;
 
 /** @param {unknown} data @param {number} status @param {Record<string, string>} headers */
 const json = (data, status, headers) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
@@ -134,6 +138,82 @@ function expiries(v) {
   };
 }
 
+/** One of the Schedule tab's colours. @param {unknown} v @param {string} what */
+function tone(v, what) {
+  need(Number.isInteger(v) && /** @type {number} */ (v) >= 1 && /** @type {number} */ (v) <= TONES, `${what} must be 1 to ${TONES}.`);
+  return /** @type {number} */ (v);
+}
+/** @param {unknown} v @param {string} what */
+const maybeTone = (v, what) => (v === undefined || v === null ? {} : { tone: tone(v, what) });
+
+/** A card under the week: a list of rows, or a table whose rows are as wide as its head. `weeks: true` marks a table
+ *  whose rows are the plan's weeks 1, 2, 3 …, its last row every week after (the tab lights the week Jack is in).
+ *  @param {any} c */
+function card(c) {
+  need(isObject(c) && ('rows' in c) !== ('table' in c), 'A card has rows or a table.');
+  need(c.weeks === undefined || c.weeks === null || typeof c.weeks === 'boolean', 'The weeks of a card must be true or false.');
+  need(!c.weeks || 'table' in c, 'Only a card with a table can be weeks.');
+  let body;
+  if ('rows' in c) {
+    body = { rows: list(c.rows, 'A card of rows', SCHEDULE_MOST.rows).map((r) => ({ title: text(r?.title, 'A row', false), words: text(r.words, 'The words of a row', false) })) };
+  } else {
+    const head = list(c.table?.head, 'The head of a table', SCHEDULE_MOST.columns).map((h) => text(h, 'A heading', false));
+    need(head.length > 0, 'A table needs a head.');
+    const rows = list(c.table.rows, 'The rows of a table', SCHEDULE_MOST.rows).map((r) => {
+      need(Array.isArray(r) && r.length === head.length, 'A table row must be as wide as its head.');
+      return r.map((/** @type {unknown} */ x) => text(x, 'A cell', false));
+    });
+    body = { table: { head, rows } };
+  }
+  return { title: text(c.title, 'A card', false), ...maybeTone(c.tone, 'The tone of a card'), ...maybeText(c.note, 'note'), ...(c.weeks ? { weeks: true } : {}), ...body };
+}
+
+/** The plan's first Monday, where week 1 starts; only there when given. @param {unknown} v */
+function start(v) {
+  if (v === undefined || v === null) return {};
+  need(new Date(Date.parse(realDay(v, 'schedule.start'))).getUTCDay() === 1, 'schedule.start must be a Monday.');
+  return { start: /** @type {string} */ (v) };
+}
+
+const week = (v) => {
+  const days = list(v.days, 'schedule.days', 7);
+  need(days.length === 7, 'schedule.days must be seven, Monday first.');
+  return {
+    ...start(v.start),
+    goals: list(v.goals ?? [], 'schedule.goals', SCHEDULE_MOST.goals).map((g) => ({ figure: text(g?.figure, 'A goal', false), words: text(g.words, 'The words of a goal', false) })),
+    legend: list(v.legend ?? [], 'schedule.legend', SCHEDULE_MOST.legend).map((l) => ({ tone: tone(l?.tone, 'The tone of a legend'), words: text(l.words, 'A legend', false) })),
+    days: days.map((d) => ({
+      short: text(d?.short, 'A day', false),
+      name: text(d.name, 'The name of a day', false),
+      word: text(d.word, 'The word of a day', false),
+      tone: tone(d.tone, 'The tone of a day'),
+      ...maybeText(d.at, 'at'),
+      ...maybeText(d.line, 'line'),
+      steps: list(d.steps, 'The steps of a day', SCHEDULE_MOST.steps).map((s) => ({
+        at: text(s?.at, 'The time of a step', false),
+        title: text(s.title, 'A step', false),
+        ...maybeText(s.note, 'note'),
+        ...maybeTone(s.tone, 'The tone of a step'),
+      })),
+    })),
+    cards: list(v.cards ?? [], 'schedule.cards', SCHEDULE_MOST.cards).map(card),
+  };
+};
+
+/** Jack's week for the dashboard's Schedule tab, from his own file on the laptop. Newer laptops send it; none from an
+ *  older one or without the file. A week that doesn't look right is kept as this part's error, so one slip in his file
+ *  never stops the rest of the snapshot. @param {unknown} v */
+function schedule(v) {
+  if (v === undefined) return {};
+  try {
+    return { schedule: part(v, 'schedule', week) };
+  } catch (error) {
+    if (error instanceof Bad) return { schedule: { error: `The schedule doesn't look right: ${error.message}` } };
+    if (error instanceof TypeError) return { schedule: { error: "The schedule doesn't look right." } };
+    throw error;
+  }
+}
+
 const done = (v) => {
   need(typeof v.since === 'string' && DAY.test(v.since), 'done.since must be YYYY-MM-DD.');
   return {
@@ -170,6 +250,7 @@ export function readDashboard(raw, now = Date.now()) {
       done: part(body.done, 'done', done),
       ...reminders(body.reminders),
       ...expiries(body.expiries),
+      ...schedule(body.schedule),
     };
     return { snapshot, madeAt };
   } catch (error) {

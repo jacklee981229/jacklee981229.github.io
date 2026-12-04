@@ -72,12 +72,12 @@ main:focus { outline: none; }
 .empty { margin: 0; color: var(--muted); }
 
 /* A choice between a few things, drawn as one pill with the chosen one filled in: a pair of radio buttons
-   (Switch.astro: Tidy or Compact, Globe or Flat) or tabs (the collections). A coloured top changes the fill through
-   --switch-fill, so the sliding pill below takes it too. */
+   (Switch.astro: Tidy or Compact, Globe or Flat), tabs (the collections) or links to pages (the dashboard's tabs, the
+   current one filled). A coloured top changes the fill through --switch-fill, so the sliding pill below takes it too. */
 .switch { --switch-fill: var(--ink); position: relative; display: inline-flex; padding: 2px; border: 1px solid var(--rule); border-radius: var(--radius-pill); background: var(--surface); }
-.switch label, .switch button { position: relative; padding: 0.125rem var(--space-3); border: 0; border-radius: var(--radius-pill); background: none; color: var(--muted); font-size: var(--text-sm); font-weight: 650; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--motion-quick) ease, background-color var(--motion-quick) ease; }
-.switch label:hover, .switch button:hover { color: var(--ink); }
-.switch label:has(:checked), .switch button[aria-selected='true'] { background: var(--switch-fill); color: var(--paper); }
+.switch label, .switch button, .switch a { position: relative; padding: 0.125rem var(--space-3); border: 0; border-radius: var(--radius-pill); background: none; color: var(--muted); font-size: var(--text-sm); font-weight: 650; text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--motion-quick) ease, background-color var(--motion-quick) ease; }
+.switch label:hover, .switch button:hover, .switch a:hover { color: var(--ink); }
+.switch label:has(:checked), .switch button[aria-selected='true'], .switch a[aria-current='page'] { background: var(--switch-fill); color: var(--paper); }
 /* With its script (src/lib/switch-pill.ts) the fill is one pill that glides to the chosen side, like the menu bar's.
    The script only measures each side into --pill-x-N and --pill-w-N; which side is chosen is read here, so a choice
    made by a page's own script (a look kept in this browser) moves it too. Up to four sides. */
@@ -92,7 +92,7 @@ main:focus { outline: none; }
 .switch label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Phones: taller, for a finger. */
 @media (max-width: 719px) {
-  .switch label, .switch button { padding-block: var(--space-1); }
+  .switch label, .switch button, .switch a { padding-block: var(--space-1); }
 }
 .button { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); border: 1px solid var(--rule); border-radius: var(--radius-pill); background: var(--surface); font-weight: 650; text-decoration: none; }
 .button:hover { border-color: var(--ink); }

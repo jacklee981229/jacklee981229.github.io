@@ -796,6 +796,12 @@
   --dg-kind-mods: #F472B6;
   --dg-kind-behind: #94A3B8;
   --dg-kind-other: #D6DCE6;
+  /* The Schedule tab's colours, tones 1 to 4 (TONES in workers/now/dashboard.js): what each means comes from Jack's own
+     file with the week, never from here. Bright enough for words on the glass. */
+  --dg-sched-1: #2DD4BF;
+  --dg-sched-2: #FBBF24;
+  --dg-sched-3: #A78BFA;
+  --dg-sched-4: #F472B6;
   --dg-title: 4rem;
   --paper: var(--dg-ground);
   /* Quiet words a step lighter than the dark theme's grey: they sit on lit glass, not on black. */

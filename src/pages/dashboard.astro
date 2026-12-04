@@ -3,25 +3,16 @@
 // kind, his other to-dos and what he did these two weeks, for his personal projects. It all comes from his Now editor Worker after the page loads, with the pass the palette's "/login" keeps
 // (the snapshot his laptop pushes, workers/now/dashboard.js, and the to-dos, workers/now/todos.js), so the built page
 // holds nothing private. The rules are src/lib/dashboard.js. Kept out of search engines and the sitemap.
-// Its look is its own, apart from the site's (T8, Jack: "脱离jackspace的框架…直接全部做成渐变玻璃样式"): dark frosted
-// glass over drifting colour clouds, the same in every theme (Base's `look`, tokens.css's --dg-*), with only the
-// site's menu bar kept, in glass too; so its top is its own, not PageTop.
+// Its look, top and login gate are the frame it shares with the Schedule tab (DashboardFrame.astro).
 import Base from '../layouts/Base.astro';
+import DashboardFrame from '../components/DashboardFrame.astro';
 import Switch from '../components/Switch.astro';
 import { ICONS } from '../lib/icons.js';
-import { flowStyle } from '../lib/flow.js';
 
 const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-down', 'grip', 'globe', 'monitor', 'mods', 'gear', 'folder', 'bang', 'arc', 'expand', 'shrink', 'list', 'key'] as const;
 ---
 <Base title="Dashboard" description="Jack's dashboard." noindex look="dashboard">
-  <div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-  <div class="wrap page">
-    <header class="glass top" style={flowStyle(Astro.url.pathname)}>
-      <h1 class="title">Dashboard</h1>
-      <p class="lede" data-lede>Loading</p>
-    </header>
-    <p class="glass gate" data-gate>Loading<span class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></span></p>
-
+  <DashboardFrame tab="board">
     <div class="board" data-board hidden>
       <div class="lanes" data-top>
         <div class="side" data-side="left">
@@ -88,7 +79,7 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
         </section>
       </div>
     </div>
-  </div>
+  </DashboardFrame>
   <svg class="sprite" aria-hidden="true" focusable="false">
     {icons.map((name) => <symbol id={`di-${name}`} viewBox="0 0 24 24" set:html={ICONS[name]} />)}
   </svg>
@@ -96,6 +87,7 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
 
 <script>
   import { draftCall, draftPass } from '../lib/drafts-api';
+  import { loadDashboard } from '../lib/dashboard-load';
   import { EXPIRY_DAYS, KINDS, SIGN_DAYS, attention, expiryRows, calendar, calendarGap, cardProjects, dayAway, dayName, dayOf, dayTone, doneCounts, doneLanes, doneModules, doneWeek, kindsOf, laneOrder, lede, monthGrid, monthName, pageLevel, projectShelves, reminderRings, shiftMonth, splitTodos, todoRows, weekColours, worst, type CalEvent, type Card, type DoneGroup, type Need, type Todo, type DoneItem } from '../lib/dashboard.js';
   import { sayWaiting } from '../lib/waiting.js';
   import { showLevel } from '../lib/dashboard-nav';
@@ -1005,17 +997,12 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
   }
 
   async function load() {
-    if (!draftPass()) return showGate('Log in first: open the palette and type /login.');
     // Asked again on coming back to the tab, the line keeps what it says until the answer comes.
-    if (!snapshot) sayWaiting(top, 'Loading');
-    const [dash, list] = await Promise.allSettled([draftCall<{ snapshot: any }>('/api/dashboard'), draftCall<{ items: Todo[], projects: string[] }>('/api/todos')]);
+    if (!snapshot && draftPass()) sayWaiting(top, 'Loading');
+    const got = await loadDashboard();
     loadedAt = Date.now();
-    if (dash.status === 'rejected') return showGate((dash.reason as { status?: number }).status === 401 ? 'The login ran out: open the palette and type /login again.' : (dash.reason as Error).message);
-    if (!dash.value.snapshot) return showGate('Nothing has come from the laptop yet.');
-    snapshot = dash.value.snapshot;
-    todos = list.status === 'fulfilled' ? list.value.items : null;
-    todoProjects = list.status === 'fulfilled' ? list.value.projects ?? [] : [];
-    todoError = list.status === 'rejected' ? (list.reason as Error).message : '';
+    if ('gate' in got) return showGate(got.gate);
+    ({ snapshot, todos, projects: todoProjects, todoError } = got);
     gate.hidden = true;
     board.hidden = false;
     draw();
@@ -1205,36 +1192,7 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
 </script>
 
 <style>
-  /* Look A of T8's prototypes ("Aurora", Jack's pick): four colour clouds drifting slowly behind (only decoration; the
-     states are in the sections), every section a pane of frosted glass, the ones with a state lit from their top. The
-     drift is this page's own slow movement, like the night sky's; with less motion asked for, it holds still. */
-  .sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-  .sky i { position: absolute; border-radius: 50%; background: radial-gradient(closest-side, var(--cloud) 30%, transparent); animation: dash-drift 26s ease-in-out infinite alternate; }
-  .sky i:nth-child(1) { --cloud: var(--dg-cloud-1); left: -26vw; top: -40vw; width: 84vw; height: 84vw; opacity: 0.6; }
-  .sky i:nth-child(2) { --cloud: var(--dg-cloud-2); right: -22vw; top: -6vh; width: 66vw; height: 66vw; opacity: 0.48; animation-duration: 31s; animation-direction: alternate-reverse; }
-  .sky i:nth-child(3) { --cloud: var(--dg-cloud-3); left: -16vw; top: 50vh; width: 64vw; height: 64vw; opacity: 0.4; animation-duration: 37s; }
-  .sky i:nth-child(4) { --cloud: var(--dg-cloud-4); right: -18vw; top: 58vh; width: 70vw; height: 70vw; opacity: 0.44; animation-duration: 29s; animation-direction: alternate-reverse; }
-  @keyframes dash-drift { to { transform: translate(6vw, 4vh) scale(1.12); } }
-  @media (prefers-reduced-motion: reduce) { .sky i { animation: none; } }
-
-  /* The site's menu bar, the one part of the site kept (D12), as a darker glass bar. Its theme button goes: the page
-     looks the same in every theme. */
-  :global(html[data-look='dashboard'] .site-header) { background: var(--dg-bar); backdrop-filter: blur(var(--dg-bar-blur)) saturate(150%); -webkit-backdrop-filter: blur(var(--dg-bar-blur)) saturate(150%); }
-  :global(html[data-look='dashboard'] .site-header .theme-btn) { display: none; }
-
-  /* A pane of glass: a faint white over the clouds, frosted, a fine edge and a bright top line. */
-  .glass { border: var(--hairline) solid var(--dg-glass-edge); border-radius: var(--radius-xl); background: linear-gradient(var(--dg-glass), var(--dg-glass)) var(--dg-veil);
-    box-shadow: inset 0 1px 0 var(--dg-glass-top), var(--dg-glass-shadow);
-    backdrop-filter: blur(var(--dg-glass-blur)) saturate(160%); -webkit-backdrop-filter: blur(var(--dg-glass-blur)) saturate(160%); }
-
-  .top { margin-bottom: var(--space-5); padding: var(--space-6) var(--space-7); }
-  .title { margin: 0; font-size: var(--dg-title); font-weight: 900; line-height: 1; letter-spacing: -0.03em; }
-  .lede { margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-md); }
-  .lede[hidden] { display: none; }
-  /* Global: the script writes it. */
-  .lede :global(.offline) { margin-right: var(--space-3); padding: 0.125rem var(--space-3); border-radius: var(--radius-pill); background: var(--dg-well); color: var(--ink); font-size: var(--text-sm); font-weight: 750; white-space: nowrap; }
-  .gate { margin: 0; padding: var(--space-6); font-weight: 650; }
-  .gate[hidden], .board[hidden] { display: none; }
+  .board[hidden] { display: none; }
   .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 
   /* The board's rows (A's layout): Needs you over Today, wider, beside Reminders over the calendar, or the All clear
@@ -1248,7 +1206,6 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
   /* Each section a pane; one with a state is lit from its top in that state's colour: Needs you in its most urgent
      one (green as the All clear strip), Reminders in its most urgent signing's. The light fades out by the first
      rows, so their words keep 4.5:1. Today, Projects, To-do and Done stay unlit. */
-  .frame { --lit: transparent; position: relative; isolation: isolate; overflow: hidden; min-width: 0; padding: var(--space-5) var(--space-5) var(--space-2); }
   .frame.needs, .frame.reminders { border-top-color: color-mix(in srgb, var(--lit) 70%, transparent); }
   .needs::before, .reminders::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none;
     background: linear-gradient(180deg, color-mix(in srgb, var(--lit) 36%, transparent), color-mix(in srgb, var(--lit) 8%, transparent) 7rem, transparent 12rem); }
@@ -1257,7 +1214,6 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
   .needs.lv-calm, .reminders.lv-ok { --lit: var(--dash-ok); }
   .reminders.lv-soon { --lit: var(--dash-soon); }
   .reminders.lv-act { --lit: var(--dash-bad); }
-  .sec-h { display: flex; gap: var(--space-3); align-items: baseline; margin: 0; padding-bottom: var(--space-3); border-bottom: var(--hairline) solid var(--rule); font-size: var(--text-lg); font-weight: 900; letter-spacing: -0.01em; }
   .needs .sec-h, .reminders:is(.lv-ok, .lv-soon, .lv-act) > .sec-h { color: color-mix(in srgb, var(--lit) 55%, var(--ink)); }
   .count { color: var(--muted); font-size: var(--text-ui); font-weight: 700; font-variant-numeric: tabular-nums; }
   /* Global: the notes are written by the script, which scoped styles don't reach. */
@@ -1770,9 +1726,6 @@ const icons = ['phone', 'close', 'branch', 'bug', 'check', 'commit', 'chevron-do
     .cal :global(.cal-day) { max-height: none; }
   }
   @media (max-width: 719px) {
-    .top { padding: var(--space-5); }
-    .title { font-size: var(--text-2xl); }
-    .gate { padding: var(--space-5); }
     .week-lanes { grid-template-columns: 6.5rem repeat(7, minmax(0, 1fr)); column-gap: 3px; }
     .week-lanes :global(.day-h .d) { padding: 1px 2px; font-size: var(--text-xs); line-height: 1.15; text-align: center; white-space: normal; }
     .week-lanes :global(.day-h .n) { font-size: var(--text-base); }

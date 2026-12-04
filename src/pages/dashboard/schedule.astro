@@ -1,0 +1,372 @@
+---
+// Jack's dashboard, its Schedule tab: his week, today first, for the tab he pins and glances at each morning. The week
+// is his own, from a file on his laptop pushed with the dashboard's snapshot (workers/now/dashboard.js, `schedule`),
+// so the built page holds none of it: every word below the tabs comes from the Worker after the login. Which day it
+// shows is src/lib/schedule.js. Nothing to tick or score: he only wants to see the day. Kept out of search engines
+// and the sitemap.
+import Base from '../../layouts/Base.astro';
+import DashboardFrame from '../../components/DashboardFrame.astro';
+---
+<Base title="Schedule" description="Jack's schedule." noindex look="dashboard">
+  <DashboardFrame tab="schedule">
+    <div class="week" lang="zh" data-week hidden>
+      <div class="lanes">
+        <section class="glass frame hero" data-hero aria-labelledby="day-word">
+          <p class="day-name"><span data-name></span><span class="chip" data-today hidden>今天</span><span class="chip" data-wk hidden></span></p>
+          <h2 class="word" id="day-word" data-word></h2>
+          <p class="when" data-when><b class="at" data-at></b><span class="line" data-line></span></p>
+          <div class="days" role="group" aria-label="Day" data-days></div>
+          <ul class="legend" data-legend></ul>
+        </section>
+        <section class="glass frame steps" aria-labelledby="day-word">
+          <ol class="plan" data-steps></ol>
+        </section>
+      </div>
+      <div class="cards" data-cards></div>
+    </div>
+  </DashboardFrame>
+</Base>
+
+<script>
+  import { loadDashboard, type Loaded } from '../../lib/dashboard-load';
+  import { draftPass } from '../../lib/drafts-api';
+  import { pageLevel } from '../../lib/dashboard.js';
+  import { showLevel } from '../../lib/dashboard-nav';
+  import { sayWaiting } from '../../lib/waiting.js';
+  import { edgeFade } from '../../lib/edge-fade.js';
+  import { dayToShow, stepDay, weekday, weekOf } from '../../lib/schedule.js';
+
+  interface Step { at: string; title: string; note?: string; tone?: number }
+  interface Day { short: string; name: string; word: string; tone: number; at?: string; line?: string; steps: Step[] }
+  interface Card { title: string; tone?: number; note?: string; weeks?: boolean; rows?: { title: string; words: string }[]; table?: { head: string[]; rows: string[][] } }
+  interface Week { start?: string; goals: { figure: string; words: string }[]; legend: { tone: number; words: string }[]; days: Day[]; cards: Card[] }
+
+  const $ = <T extends Element>(s: string) => document.querySelector<T>(s)!;
+  const lede = $<HTMLElement>('[data-lede]');
+  const gate = $<HTMLElement>('[data-gate]');
+  const weekBox = $<HTMLElement>('[data-week]');
+  const hero = $<HTMLElement>('[data-hero]');
+  const daysBox = $<HTMLElement>('[data-days]');
+  const legendBox = $<HTMLElement>('[data-legend]');
+  const stepsBox = $<HTMLElement>('[data-steps]');
+  const cardsBox = $<HTMLElement>('[data-cards]');
+  const when = $<HTMLElement>('[data-when]');
+
+  let week: Week | null = null;
+  // The board's snapshot and to-dos, for the menu link's colour.
+  let board: Loaded | null = null;
+  // The week as last drawn, so a reload that brings the same one doesn't rebuild the day buttons under Jack's focus.
+  let kept = '';
+  let shown: { picked: number; on: string } | null = null;
+  let loadedAt = 0;
+
+  /** An element with a class and its words, never HTML: every word here came from the laptop. */
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  /** A tone's colour (1 to 4, the --dg-sched-* tokens), as the custom property the marks read. */
+  const paint = <T extends HTMLElement>(node: T, tone?: number) => { if (tone) node.style.setProperty('--c', `var(--dg-sched-${tone})`); return node; };
+  const dot = (tone?: number) => paint(el('span', 'dot'), tone);
+
+  /** Words in place of the week, and no line under the title. The board's state stays for the menu link's colour. */
+  function showGate(words: string) {
+    week = null;
+    kept = '';
+    lede.hidden = true;
+    weekBox.hidden = true;
+    gate.hidden = false;
+    gate.textContent = words;
+  }
+
+  /** What stays the same whichever day is shown: the goals under the title, the day buttons, the legend, the cards. */
+  function build(w: Week) {
+    lede.lang = 'zh';
+    lede.hidden = w.goals.length === 0;
+    lede.replaceChildren(...w.goals.map((g) => {
+      const goal = el('span', 'goal');
+      goal.append(el('b', '', g.figure), ` ${g.words}`);
+      return goal;
+    }));
+    daysBox.replaceChildren(...w.days.map((d, i) => {
+      const button = paint(el('button', 'day', d.short), d.tone);
+      button.type = 'button';
+      button.dataset.i = String(i);
+      button.setAttribute('aria-label', d.name);
+      return button;
+    }));
+    legendBox.hidden = w.legend.length === 0;
+    legendBox.replaceChildren(...w.legend.map((k) => {
+      const li = el('li');
+      li.append(dot(k.tone), k.words);
+      return li;
+    }));
+    cardsBox.replaceChildren(...w.cards.map((c) => {
+      const card = paint(el('section', 'glass frame card'), c.tone);
+      const head = el('h2', 'sec-h');
+      head.append(...(c.tone ? [dot(c.tone)] : []), c.title);
+      card.append(head);
+      if (c.rows) {
+        const list = el('ul', 'rows');
+        list.append(...c.rows.map((r) => {
+          const li = el('li');
+          li.append(el('b', '', r.title), el('span', '', r.words));
+          return li;
+        }));
+        card.append(list);
+      } else if (c.table) {
+        const table = el('table');
+        const headRow = el('tr');
+        headRow.append(...c.table.head.map((h) => el('th', '', h)));
+        const thead = el('thead');
+        thead.append(headRow);
+        const tbody = el('tbody');
+        tbody.append(...c.table.rows.map((r) => {
+          const tr = el('tr');
+          tr.append(...r.map((cell) => el('td', '', cell)));
+          return tr;
+        }));
+        table.append(thead, tbody);
+        // Its rows are the plan's weeks: draw() lights the one Jack is in.
+        if (c.weeks) table.dataset.weeks = '';
+        // In a box of its own that scrolls sideways, so a table wider than a phone isn't cut off by the pane.
+        const box = el('div', 'table-box');
+        box.dataset.edgeFade = 'x';
+        box.append(table);
+        card.append(box);
+        edgeFade(box, 'x');
+      }
+      if (c.note) card.append(el('p', 'note', c.note));
+      return card;
+    }));
+  }
+
+  /** The day on show, today unless Jack picked another (src/lib/schedule.js). `swap` fades its words in, answering his
+   *  pick; the minute's redraw doesn't. */
+  function draw(swap = false) {
+    if (!week) return;
+    const now = Date.now();
+    shown = dayToShow(shown, now);
+    const today = weekday(now);
+    const day = week.days[shown.picked];
+    hero.style.setProperty('--lit', `var(--dg-sched-${day.tone})`);
+    $('[data-name]').textContent = day.name;
+    $<HTMLElement>('[data-today]').hidden = shown.picked !== today;
+    $('[data-word]').textContent = day.word;
+    $('[data-at]').textContent = day.at ?? '';
+    $('[data-line]').textContent = day.line ?? '';
+    when.hidden = !day.at && !day.line;
+    // The week of the plan Jack is in, whichever day is on show; nothing before the plan starts. A table of weeks
+    // lights its row, the last row standing for every week after.
+    const wk = weekOf(week.start, now);
+    const wkChip = $<HTMLElement>('[data-wk]');
+    wkChip.hidden = wk === null;
+    wkChip.textContent = wk === null ? '' : `第 ${wk} 周`;
+    for (const table of cardsBox.querySelectorAll<HTMLTableElement>('table[data-weeks]')) {
+      const rows = [...table.tBodies[0].rows];
+      const lit = wk === null ? -1 : Math.min(wk, rows.length) - 1;
+      rows.forEach((tr, i) => {
+        tr.classList.toggle('now', i === lit);
+        if (i === lit) tr.setAttribute('aria-current', 'true');
+        else tr.removeAttribute('aria-current');
+      });
+    }
+    for (const button of daysBox.querySelectorAll<HTMLButtonElement>('button')) {
+      const i = Number(button.dataset.i);
+      button.setAttribute('aria-pressed', String(i === shown.picked));
+      button.classList.toggle('is-today', i === today);
+    }
+    stepsBox.replaceChildren(...day.steps.map((s) => {
+      const li = paint(el('li', s.tone ? 'act' : ''), s.tone);
+      const words = el('div');
+      words.append(el('p', 't', s.title), ...(s.note ? [el('p', 'n', s.note)] : []));
+      li.append(el('span', 'tm', s.at), dot(s.tone), words);
+      return li;
+    }));
+    if (swap) {
+      for (const node of [$('[data-word]'), when, stepsBox]) {
+        node.classList.remove('swap');
+        void (node as HTMLElement).offsetWidth;
+        node.classList.add('swap');
+      }
+    }
+  }
+
+  /** The menu's Dashboard link takes the board's state here too, kept fresh each minute as the board keeps it (a
+   *  to-do turns late at midnight). */
+  function showBoardLevel() {
+    if (board) showLevel(pageLevel(board.snapshot, board.todos, Date.now()));
+  }
+
+  function pick(i: number) {
+    if (!shown || i === shown.picked) return;
+    shown = { ...shown, picked: i };
+    draw(true);
+  }
+
+  async function load() {
+    // Asked again on coming back to the tab, the line keeps what it says until the answer comes.
+    if (!week && draftPass()) sayWaiting(lede, 'Loading');
+    const got = await loadDashboard();
+    loadedAt = Date.now();
+    if ('gate' in got) {
+      board = null;
+      return showGate(got.gate);
+    }
+    board = got;
+    showBoardLevel();
+    const part = got.snapshot.schedule;
+    if (!part) return showGate('No schedule has come from the laptop yet.');
+    if ('error' in part) return showGate(part.error);
+    week = part as Week;
+    const fresh = JSON.stringify(part);
+    if (fresh !== kept) {
+      kept = fresh;
+      build(week);
+    }
+    gate.hidden = true;
+    weekBox.hidden = false;
+    draw();
+  }
+
+  daysBox.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button[data-i]');
+    if (button) pick(Number(button.dataset.i));
+  });
+  // ← → move a day, as long as nothing else wants the keys: a field being typed in, the palette or another dialog.
+  document.addEventListener('keydown', (event) => {
+    if (!week || !shown || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if ((event.target as Element).closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    // From the day button that has the focus, if one has; else from the day on show.
+    const focused = document.activeElement instanceof HTMLButtonElement && daysBox.contains(document.activeElement) ? document.activeElement : null;
+    pick(stepDay(focused ? Number(focused.dataset.i) : shown.picked, event.key === 'ArrowRight' ? 1 : -1));
+    if (focused) daysBox.querySelector<HTMLButtonElement>(`button[data-i="${shown.picked}"]`)?.focus();
+  });
+  // A pinned tab stays open: the minute's redraw moves it to the new today, and coming back asks for the latest.
+  setInterval(() => { draw(); showBoardLevel(); }, 60_000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    draw();
+    if (Date.now() - loadedAt > 60_000) load();
+  });
+  // A login in the palette (SearchDialog) draws the week at once.
+  document.addEventListener('now-login', () => load());
+
+  load();
+</script>
+
+<style>
+  .week { display: grid; gap: var(--space-5); }
+  .week[hidden] { display: none; }
+  /* Today beside its steps; the cards under both. */
+  .lanes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--space-5); }
+
+  /* The day on show, the tab's one hero: its word big in its colour, the pane lit from its top in that colour as the
+     board's panes with a state are. The light fades by the day's line, so the words keep 4.5:1. */
+  .hero { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); border-top-color: color-mix(in srgb, var(--lit) 70%, transparent); }
+  .hero::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--lit) 36%, transparent), color-mix(in srgb, var(--lit) 8%, transparent) 9rem, transparent 15rem); }
+  .day-name { display: flex; gap: var(--space-3); align-items: center; margin: 0; font-size: var(--text-md); font-weight: 750; }
+  /* Today, and the week of the plan Jack is in. */
+  .chip { padding: 0.125rem var(--space-3); border-radius: var(--radius-pill); background: var(--dg-well); font-size: var(--text-sm); font-weight: 750; white-space: nowrap; }
+  .chip[hidden] { display: none; }
+  .word { margin: auto 0 0; color: color-mix(in srgb, var(--lit) 80%, var(--ink)); font-size: clamp(4.5rem, 8vw, 8rem); font-weight: 900; line-height: 1; letter-spacing: -0.02em; }
+  .when { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; margin: 0; font-size: var(--text-md); }
+  .when[hidden] { display: none; }
+  .at { font-size: var(--text-xl); font-weight: 900; font-variant-numeric: tabular-nums; }
+  /* A day with no time: its line starts at the edge, with no gap for the time. */
+  .at:empty { display: none; }
+  .line { color: var(--muted); }
+
+  /* The week's seven days, each marked in its colour underneath; the one on show filled with it, today ringed. */
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: auto; padding-top: var(--space-4); }
+  .days :global(.day) { --c: var(--dg-dim); position: relative; min-height: 48px; padding: 0 0 6px; border: var(--hairline) solid var(--dg-glass-edge); border-radius: var(--radius-md); background: var(--dg-well); color: var(--muted);
+    font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    transition: color var(--motion-quick) ease, border-color var(--motion-quick) ease, background-color var(--motion-quick) ease; }
+  .days :global(.day)::after { content: ''; position: absolute; left: 30%; right: 30%; bottom: 7px; height: 3px; border-radius: 2px; background: var(--c); }
+  .days :global(.day.is-today) { border-color: color-mix(in srgb, var(--ink) 45%, transparent); color: var(--ink); }
+  .days :global(.day[aria-pressed='true']) { border-color: color-mix(in srgb, var(--c) 75%, transparent); background: color-mix(in srgb, var(--c) 24%, var(--dg-well)); color: var(--ink); }
+  @media (hover: hover) { .days :global(.day:hover) { border-color: color-mix(in srgb, var(--ink) 32%, transparent); color: var(--ink); } }
+  @media (prefers-reduced-motion: no-preference) {
+    .days :global(.day) { transition: color var(--motion-quick) ease, border-color var(--motion-quick) ease, background-color var(--motion-quick) ease, scale var(--motion-soft) var(--ease-release); }
+    .days :global(.day:active) { scale: 0.95; transition-duration: var(--motion-press); }
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--text-sm); }
+  .legend[hidden] { display: none; }
+  .legend :global(li) { display: inline-flex; gap: var(--space-2); align-items: center; }
+  .week :global(.dot) { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--dg-dim)); }
+
+  /* The day's steps from getting up to bed: a plain list, hairlines between, the day's exercise in its colour. */
+  .steps { padding-block: var(--space-3); }
+  /* One set of columns for every step (subgrid), the times as wide as the widest. */
+  .plan { display: grid; grid-template-columns: max-content 10px minmax(0, 1fr); column-gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+  .plan :global(li) { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; padding: var(--space-3) 0; border-top: var(--hairline) solid var(--rule); }
+  .plan :global(li:first-child) { border-top: 0; }
+  .plan :global(.tm) { font-size: var(--text-lg); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .plan :global(.dot) { margin-top: 0.6em; }
+  /* Only the day's exercise is marked, so it stands out; the others keep the dot's place, so the titles line up. */
+  .plan :global(li:not(.act) .dot) { visibility: hidden; }
+  /* A title and its words as the board's: the title bigger, bolder and white, the words smaller, plain and quiet. */
+  .plan :global(.t) { margin: 0; font-size: var(--text-md); font-weight: 800; }
+  .plan :global(.n) { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--text-ui); font-weight: 400; text-wrap: pretty; }
+  /* The day's exercise, the list's one stop: its title bigger in its colour, on a soft wash of that colour reaching a
+     little past the list's edges (a layer behind, so the columns stay level); no hairlines round it. The wash is the
+     board's tinted well, darker than the glass, so a bright cloud behind never takes the words under 4.5:1. */
+  .plan :global(li.act) { position: relative; isolation: isolate; }
+  .plan :global(li.act::before) { content: ''; position: absolute; z-index: -1; inset: 0 calc(-1 * var(--space-4)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--c) 22%, var(--dg-well)); }
+  .plan :global(:is(li.act, li.act + li)) { border-top-color: transparent; }
+  .plan :global(.act :is(.t, .tm)) { color: color-mix(in srgb, var(--c) 80%, var(--ink)); }
+  .plan :global(.act .t) { font-size: var(--text-xl); font-weight: 900; line-height: 1.25; }
+  /* The time and the dot sit level with the bigger title's first line. */
+  .plan :global(.act .tm) { line-height: calc(var(--text-xl) * 1.25); }
+  .plan :global(.act .dot) { margin-top: calc((var(--text-xl) * 1.25 - 10px) / 2); }
+
+  /* The cards: rows, or a table whose figures line up on the right. */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--space-5); }
+  .cards :global(.card) { padding-bottom: var(--space-5); }
+  .cards :global(.sec-h .dot) { align-self: center; }
+  .cards :global(.rows) { margin: 0; padding: 0; list-style: none; }
+  .cards :global(.rows li) { padding: var(--space-3) 0; border-top: var(--hairline) solid var(--rule); }
+  .cards :global(.rows li:first-child) { border-top: 0; }
+  .cards :global(.rows b) { display: block; font-size: var(--text-md); font-weight: 800; }
+  .cards :global(.rows span) { display: block; margin-top: var(--space-1); color: var(--muted); font-size: var(--text-ui); font-weight: 400; text-wrap: pretty; }
+  /* Reaching a little past the card's words on each side, so a lit row's wash has room without moving a column. */
+  .cards :global(.table-box) { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); overflow-x: auto; }
+  .cards :global(table) { width: 100%; border-collapse: collapse; }
+  .cards :global(:is(th, td)) { padding: var(--space-3) var(--space-3) var(--space-3) 0; border-bottom: var(--hairline) solid var(--rule); text-align: left; }
+  .cards :global(th) { color: var(--muted); font-size: var(--text-sm); font-weight: 650; }
+  .cards :global(:is(th, td):not(:first-child)) { padding-right: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .cards :global(.note) { margin: var(--space-4) 0 0; color: var(--muted); font-size: var(--text-sm); text-wrap: pretty; }
+  /* A table of weeks: the week Jack is in, white and bold on the same wash as the day's lit step, in the card's
+     colour, its ends reaching past the columns (the cells' shadows, wider than the corners' radius so no corner shows
+     through) so the words stay where they were; no hairlines round it. */
+  .cards :global(tr.now td) { --wash: color-mix(in srgb, var(--c, var(--ink)) 22%, var(--dg-well)); border-bottom-color: transparent; background: var(--wash); color: var(--ink); font-weight: 800; }
+  .cards :global(tr.now td:first-child) { border-radius: var(--radius-md) 0 0 var(--radius-md); box-shadow: calc(-1 * var(--space-4)) 0 0 var(--wash); }
+  .cards :global(tr.now td:last-child) { border-radius: 0 var(--radius-md) var(--radius-md) 0; box-shadow: var(--space-4) 0 0 var(--wash); }
+  .cards :global(tr.now td:only-child) { border-radius: var(--radius-md); box-shadow: calc(-1 * var(--space-4)) 0 0 var(--wash), var(--space-4) 0 0 var(--wash); }
+  .cards :global(tr:has(+ tr.now) td), .cards :global(table:has(tbody tr.now:first-child) th) { border-bottom-color: transparent; }
+
+  /* The goals in the line under the title, each figure a place of its own. */
+  :global([data-lede] .goal) { display: inline-block; max-width: 100%; margin-right: var(--space-5); }
+  :global([data-lede] .goal b) { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; }
+
+  /* A picked day's words fade in, answering the pick. */
+  @media (prefers-reduced-motion: no-preference) { .week :global(.swap) { animation: sched-in var(--motion-soft) var(--ease-out); } }
+  @keyframes sched-in { from { opacity: 0; translate: 0 4px; } }
+
+  /* A figure stays on one line where there's room; on a phone a wide table wraps instead of being cut off. */
+  @media (min-width: 720px) { .cards :global(:is(th, td):not(:first-child)) { white-space: nowrap; } }
+  @media (max-width: 899px) {
+    .lanes { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 719px) {
+    .hero { padding: var(--space-5); }
+    .days { gap: 4px; }
+    .plan { column-gap: var(--space-3); }
+    .plan :global(.tm) { font-size: var(--text-md); }
+  }
+</style>

@@ -1,7 +1,7 @@
 // Jack's dashboard as the Now editor takes a push from his laptop (workers/now/dashboard.js). Test snapshots only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CLOCK_SLACK_MS, LONGEST_PUSH, dashboardPush, readDashboard } from '../workers/now/dashboard.js';
+import { CLOCK_SLACK_MS, LONGEST_PUSH, SCHEDULE_MOST, TONES, dashboardPush, readDashboard } from '../workers/now/dashboard.js';
 
 const NOW = Date.parse('2026-11-07T16:00:00+08:00');
 const TOKEN = 'test-dashboard-token';
@@ -168,5 +168,83 @@ test('new fields that do not look right are refused', () => {
     { reminders: Array.from({ length: 21 }, () => ({ app: 'a', project: 'b', text: 'c' })) },
   ]) {
     assert.ok('error' in readDashboard(raw(over), NOW), JSON.stringify(over).slice(0, 120));
+  }
+});
+
+/** A whole test week as the laptop sends it: made-up words only (Jack's real week is private). */
+const week = (over = {}) => ({
+  goals: [{ figure: '42', words: 'test goal' }],
+  legend: [{ tone: 1, words: 'Test A' }, { tone: 2, words: 'Test B' }],
+  days: Array.from({ length: 7 }, (_, i) => ({ short: `D${i + 1}`, name: `Test day ${i + 1}`, tone: 1 + (i % 2), word: 'Test A', steps: [{ at: '06:05', title: 'Test step' }] })),
+  cards: [
+    { title: 'Test rows', tone: 2, rows: [{ title: 'Test row', words: 'Test words' }] },
+    { title: 'Test table', table: { head: ['Test', 'Figure'], rows: [['Test row', '3']] }, note: 'Test note' },
+  ],
+  ...over,
+});
+
+test('a newer laptop’s week is kept, its words trimmed and unknown fields dropped; an older one has none', () => {
+  const days = week().days;
+  days[0] = { ...days[0], at: ' 06:05 ', line: 'Test line', extra: 'dropped', steps: [{ at: '06:05', title: ' Test step ', note: 'Test note', tone: 2, extra: 1 }] };
+  const { snapshot } = readDashboard(raw({ schedule: week({ days, extra: 'dropped' }) }), NOW);
+  assert.deepEqual(snapshot.schedule.days[0], { short: 'D1', name: 'Test day 1', word: 'Test A', tone: 1, at: '06:05', line: 'Test line', steps: [{ at: '06:05', title: 'Test step', note: 'Test note', tone: 2 }] });
+  assert.deepEqual(snapshot.schedule.cards, week().cards);
+  assert.deepEqual(Object.keys(snapshot.schedule), ['goals', 'legend', 'days', 'cards']);
+  assert.equal('schedule' in readDashboard(raw(), NOW).snapshot, false);
+  const bare = readDashboard(raw({ schedule: { days: week().days } }), NOW).snapshot.schedule;
+  assert.deepEqual([bare.goals, bare.legend, bare.cards], [[], [], []]);
+});
+
+test('a week’s start (a Monday) and a table of weeks are kept; weeks: false is left out', () => {
+  const cards = [{ ...week().cards[1], weeks: true }, { ...week().cards[1], weeks: false }];
+  const { schedule } = readDashboard(raw({ schedule: week({ start: '2026-03-02', cards }) }), NOW).snapshot;
+  assert.equal(schedule.start, '2026-03-02');
+  assert.equal(Object.keys(schedule)[0], 'start');
+  assert.deepEqual(schedule.cards, [{ ...week().cards[1], weeks: true }, week().cards[1]]);
+  assert.equal('start' in readDashboard(raw({ schedule: week({ start: null }) }), NOW).snapshot.schedule, false);
+});
+
+test('the laptop’s word that it could not read the week is kept', () => {
+  const error = "Can't read the schedule: day 3 in schedule.json needs word";
+  assert.deepEqual(readDashboard(raw({ schedule: { error } }), NOW).snapshot.schedule, { error });
+});
+
+test('a week that does not look right becomes its own error, and the rest of the push is still kept', () => {
+  const days = week().days;
+  const day = (over) => week({ days: days.map((d, i) => (i === 2 ? { ...d, ...over } : d)) });
+  for (const bad of [
+    null,
+    'a week',
+    week({ days: days.slice(0, 6) }),
+    day({ word: ' ' }),
+    day({ tone: 5 }),
+    day({ tone: 1.5 }),
+    day({ steps: [{ at: '06:05' }] }),
+    day({ steps: Array.from({ length: 21 }, () => ({ at: '06:05', title: 'x' })) }),
+    day({ steps: [{ at: '06:05', title: 'x', tone: 0 }] }),
+    day({ note: undefined, steps: [{ at: '06:05', title: 'x', note: '' }] }),
+    week({ goals: Array.from({ length: 7 }, () => ({ figure: '1', words: 'x' })) }),
+    week({ cards: [{ title: 'Test' }] }),
+    week({ cards: [{ title: 'Test', rows: [], table: { head: ['a'], rows: [] } }] }),
+    week({ cards: [{ title: 'Test', table: { head: ['a', 'b'], rows: [['only one']] } }] }),
+    week({ cards: [{ title: 'Test', table: { head: [], rows: [] } }] }),
+    week({ cards: Array.from({ length: 7 }, () => week().cards[0]) }),
+    week({ legend: [{ tone: 9, words: 'x' }] }),
+    week({ legend: Array.from({ length: SCHEDULE_MOST.legend + 1 }, () => ({ tone: 1, words: 'x' })) }),
+    week({ cards: [{ title: 'Test', rows: Array.from({ length: SCHEDULE_MOST.rows + 1 }, () => ({ title: 'x', words: 'y' })) }] }),
+    week({ cards: [{ title: 'Test', table: { head: Array.from({ length: SCHEDULE_MOST.columns + 1 }, () => 'h'), rows: [] } }] }),
+    week({ legend: [{ tone: TONES + 1, words: 'x' }] }),
+    // A start that isn't a Monday, a real day, or a day at all; weeks on a card of rows, or not true or false.
+    week({ start: '2026-03-03' }),
+    week({ start: '2026-02-30' }),
+    week({ start: '2 Mar 2026' }),
+    week({ start: 20260302 }),
+    week({ cards: [{ ...week().cards[0], weeks: true }] }),
+    week({ cards: [{ ...week().cards[1], weeks: 'yes' }] }),
+  ]) {
+    const read = readDashboard(raw({ schedule: bad }), NOW);
+    assert.ok('snapshot' in read, JSON.stringify(bad)?.slice(0, 120));
+    assert.match(read.snapshot.schedule.error, /^The schedule doesn't look right/, JSON.stringify(bad)?.slice(0, 120));
+    assert.deepEqual(read.snapshot.repos, readDashboard(raw(), NOW).snapshot.repos);
   }
 });
