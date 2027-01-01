@@ -2,7 +2,7 @@
 // arc that fills with the download speed on a log scale (0 to 1000 Mbps), light running along the filled part to a
 // soft glow at its tip, quicker the faster the line, and streaks pouring in from both sides that vanish at a ring
 // round it, more and faster with the speed. Each ping is an echo up the arc and back. When the check is done it all
-// slows and settles. In the page's colours (its --c1 onward, speed-check.astro). With less motion asked for, only the
+// slows and settles. In the page's colours (its --c1 onward, speed-test.astro). With less motion asked for, only the
 // arc fills.
 
 /** The arc: where it starts (radians from 3 o'clock, clockwise) and how far round it goes. */

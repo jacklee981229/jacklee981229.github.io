@@ -1,5 +1,5 @@
 // How Now's cards sit in two columns, so a card without a picture never stretches into an empty block beside one
-// with a picture. The rules (docs/plan/todo/now-cards.md, D2) go through the items in now.md's order:
+// with a picture. The rules go through the items in now.md's order:
 //   a picture and the next one or two others: the picture two rows tall, the others stacked beside it;
 //   two pictures in a row: side by side; another before a picture: the picture on the right;
 //   two others in a row: side by side; a lone other: the whole row; a lone picture: half the row.
