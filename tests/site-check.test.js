@@ -21,6 +21,9 @@ test('links sort into this site\'s pages and files, other sites, and ones not to
 test('each page goes with its menu part; posts with Writing, the frame pages with Home', () => {
   assert.equal(partOfPage('/'), 'home');
   assert.equal(partOfPage('/now/'), 'home');
+  assert.equal(partOfPage('/projects/'), 'home');
+  assert.equal(partOfPage('/brief/'), 'home');
+  assert.equal(partOfPage('/brief/2026-12-31/'), 'home');
   assert.equal(partOfPage('/lab/game/2048/'), 'lab');
   assert.equal(partOfPage('/tags/hexo/'), 'writing');
   assert.equal(partOfPage('/11/'), 'writing');

@@ -37,8 +37,8 @@ export function classifyLink(href, from, origin) {
 
 // The pages that aren't any menu part's go with the home page; any other address of one part is a post's.
 // shortcut: a new top-level page outside the menu lands in Writing until it's listed here.
-const FRAME = ['/now/', '/changelog/', '/guestbook/'];
-const PREFIXES = [['/writing/', 'writing'], ['/tags/', 'writing'], ['/lab/', 'lab'], ['/collections/', 'collection'], ['/travel/', 'travel'], ['/about/', 'about']];
+const FRAME = ['/now/', '/changelog/', '/guestbook/', '/projects/'];
+const PREFIXES = [['/brief/', 'home'], ['/writing/', 'writing'], ['/tags/', 'writing'], ['/lab/', 'lab'], ['/collections/', 'collection'], ['/travel/', 'travel'], ['/about/', 'about']];
 /**
  * The menu part a page of this site belongs to (one of build-log.js's PARTS), by its path: what colours it on the web.
  * @param {string} path @returns {string}
