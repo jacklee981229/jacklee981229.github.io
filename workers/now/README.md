@@ -55,6 +55,14 @@ gets another day or is ticked; the widget never hears of it. Once, before first 
 2. Make a long random token and set it here with `npx wrangler secret put DASHBOARD_PUSH_TOKEN --config workers/now/wrangler.toml`,
    and in the collector's `.env` with the Worker's address (its `.env.example` says how).
 
+## Expenses
+
+The dashboard's Expenses tab (`/dashboard/expenses/`) shows Jack's monthly reports, one row per month in the table
+`expense_months`. The laptop pushes a month with `python push_expenses.py MONTH.json` in `C:\repos\Jack\dashboard`, using
+the dashboard's own token; pushing it again replaces it. Once, before first use, make the table:
+`npx wrangler d1 execute jacks-space-now --remote --file workers/now/schema.sql --config workers/now/wrangler.toml`
+(safe to run again).
+
 ## Trying it on the laptop
 
 Copy `.dev.vars.example` to `.dev.vars`, fill it in, and run

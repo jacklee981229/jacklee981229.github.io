@@ -1,24 +1,25 @@
 ---
-// The frame Jack's dashboard tabs share, Board (/dashboard/) and Schedule (/dashboard/schedule/): the drifting colour
-// clouds, the top card with the tabs and its line, the login gate, and the glass every section is a pane of. Its look
-// is its own (T8, Jack: "脱离jackspace的框架…直接全部做成渐变玻璃样式"), the same in every theme (Base's `look`,
+// The frame Jack's dashboard tabs share, Board (/dashboard/), Schedule (/dashboard/schedule/) and Expenses
+// (/dashboard/expenses/): the drifting colour clouds, the top card with the tabs and its line, the login gate, and the
+// glass every section is a pane of. Its look is its own (T8, Jack: "脱离jackspace的框架…直接全部做成渐变玻璃样式"), the same in every theme (Base's `look`,
 // tokens.css's --dg-*), with only the site's menu bar kept, in glass too; so its top is its own, not PageTop. Each tab
 // draws its own sections in the slot, and writes the line under the title ([data-lede]) and the gate's words.
 import { flowStyle } from '../lib/flow.js';
 
 interface Props {
-  tab: 'board' | 'schedule';
+  tab: 'board' | 'schedule' | 'expenses';
 }
 
 const { tab } = Astro.props;
 const TABS = [
   { key: 'board', href: '/dashboard/', label: 'Board' },
   { key: 'schedule', href: '/dashboard/schedule/', label: 'Schedule' },
+  { key: 'expenses', href: '/dashboard/expenses/', label: 'Expenses' },
 ] as const;
 ---
 <div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div class="wrap page">
-  {/* One flow name for both tabs' tops, so moving between them keeps the top card in place. */}
+  {/* One flow name for every tab's top, so moving between them keeps the top card in place. */}
   <header class="glass top" style={flowStyle('/dashboard/')}>
     <div class="top-row">
       <h1 class="title">Dashboard</h1>

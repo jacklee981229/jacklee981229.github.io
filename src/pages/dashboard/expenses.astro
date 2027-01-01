@@ -1,0 +1,627 @@
+---
+// Jack's dashboard, its Expenses tab: his monthly spending report, the newest month first on show. Each month is pushed
+// from his laptop once its words are written (workers/now/expenses.js), so the built page holds none of it: every
+// amount, shop and word below the tabs comes from the Worker after the login. The sums it works out are
+// src/lib/expenses.js. Kept out of search engines and the sitemap.
+import Base from '../../layouts/Base.astro';
+import DashboardFrame from '../../components/DashboardFrame.astro';
+---
+<Base title="Expenses" description="Jack's monthly expenses." noindex look="dashboard">
+  <DashboardFrame tab="expenses">
+    <div class="report" lang="zh" data-report hidden>
+      <div class="lanes">
+        <section class="glass frame hero" data-hero aria-labelledby="month-name">
+          <div class="months" role="group" aria-label="月份" data-months data-edge-fade="x"></div>
+          <div class="sum">
+            <h2 class="month" id="month-name" data-month-name></h2>
+            <p class="total"><span class="rm">RM</span><span data-total></span></p>
+            <p class="vs"><span data-change></span><span data-vs></span></p>
+          </div>
+          <ul class="warns" aria-label="超过上限" data-warns hidden></ul>
+          <div class="pay">
+            <div class="pay-bar" role="img" data-pay><i class="f"></i><i class="d"></i></div>
+            <ul class="keys" data-keys></ul>
+          </div>
+          <dl class="stats" data-stats></dl>
+        </section>
+        <section class="glass frame words" aria-labelledby="headline" data-words>
+          <h2 class="headline" id="headline" data-headline></h2>
+          <p class="summary" data-summary hidden></p>
+          <ul class="points" data-points></ul>
+        </section>
+      </div>
+
+      <section class="glass frame cats" aria-labelledby="cats-h">
+        <div class="cats-top">
+          <h2 class="sec-h" id="cats-h">分类</h2>
+          <div class="switch" role="tablist" aria-label="分类怎么看" data-view hidden>
+            <button type="button" role="tab" aria-selected="true" data-compare="no"></button>
+            <button type="button" role="tab" aria-selected="false" data-compare="yes"></button>
+          </div>
+        </div>
+        <div class="cats-body" data-cats></div>
+      </section>
+
+      <div class="cards">
+        <section class="glass frame card" aria-labelledby="top-h"><h2 class="sec-h" id="top-h">日常最大的几笔</h2><ul class="rows" data-top></ul></section>
+        <section class="glass frame card" aria-labelledby="repeat-h"><h2 class="sec-h" id="repeat-h">常买的</h2><ul class="rows" data-repeats></ul></section>
+        <section class="glass frame card" aria-labelledby="trend-h"><h2 class="sec-h" id="trend-h">每个月</h2><div class="trend" role="img" data-trend></div></section>
+      </div>
+      <p class="foot" data-foot></p>
+    </div>
+  </DashboardFrame>
+</Base>
+
+<script>
+  import { draftCall, draftPass } from '../../lib/drafts-api';
+  import { refreshLevel } from '../../lib/dashboard-nav';
+  import { sayWaiting } from '../../lib/waiting.js';
+  import { edgeFade } from '../../lib/edge-fade.js';
+  import { change, compareRows, dayName, itemsOf, monthBars, monthName, monthShort, paySplit, rm, rmShort, sliceAngles, warningWords } from '../../lib/expenses.js';
+
+  interface Item { date: string; note: string; category: string; amountMinor: number }
+  interface Look { name: string; iconKey: string; color: string }
+  interface Category extends Look { amountMinor: number; count: number; sharePct: number; prevMinor: number | null; changePct: number | null }
+  interface Report {
+    month: string; days: number; incomeMinor: number; totalMinor: number; fixedMinor: number; dailyMinor: number; savedMinor: number; savedPct: number | null; spendDays: number; dailyAvgMinor: number;
+    biggestDay: { date: string; amountMinor: number } | null; changePct: number | null;
+    prev: { month: string; totalMinor: number; fixedMinor: number; items: Item[] } | null;
+    categories: Category[]; dropped: (Look & { prevMinor: number })[]; items: Item[];
+    top: { date: string; note: string; category: string; color: string; amountMinor: number }[];
+    repeats: { note: string; count: number; totalMinor: number; days: number }[];
+    warnings: { label: string; amountMinor: number; limitMinor: number }[];
+    take?: { headline: string; points: { text: string; category: string | null }[] }; summary?: string; dataNote?: string; source?: { backupAt: string };
+  }
+
+  // The category pictures, by the key the Expenses app gives them; one it doesn't know takes "others".
+  const files = import.meta.glob<string>('../../assets/expenses/*.webp', { eager: true, query: '?url', import: 'default' });
+  const ICONS = new Map(Object.entries(files).map(([path, url]) => [path.replace(/^.*\/|\.webp$/g, ''), url]));
+  /** How many of a category's expenses show before "the rest": a daily habit can run to dozens. */
+  const LIST_FIRST = 12;
+
+  const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+  const lede = $('[data-lede]');
+  const gate = $('[data-gate]');
+  const box = $('[data-report]');
+  const monthsBox = $('[data-months]');
+  const view = $('[data-view]');
+  const catsBox = $('[data-cats]');
+
+  let months: Report[] = [];
+  let picked = '';
+  let comparing = false;
+  // The months as last drawn, so a reload that brings the same ones closes no list under Jack's pointer.
+  let kept = '';
+  let loadedAt = 0;
+
+  /** An element with a class and its words, never HTML: every word here came from the laptop. */
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function withAll<T extends HTMLElement>(node: T, ...kids: (Node | null)[]) {
+    node.append(...kids.filter((k) => k !== null));
+    return node;
+  }
+  const painted = <T extends HTMLElement>(node: T, colour?: string) => { if (colour) node.style.setProperty('--c', colour); return node; };
+  const sticker = (pct: number | null) => {
+    const c = change(pct);
+    return c && el('span', `sticker ${c.way}`, c.words);
+  };
+  const icon = (key: string) => {
+    const tile = el('span', 'tile');
+    const img = el('img');
+    img.alt = '';
+    img.width = img.height = 26;
+    img.src = ICONS.get(key) ?? ICONS.get('others')!;
+    tile.append(img);
+    return tile;
+  };
+
+  function showGate(words: string) {
+    months = [];
+    kept = '';
+    box.hidden = true;
+    lede.hidden = true;
+    gate.hidden = false;
+    gate.textContent = words;
+  }
+
+  function drawMonths() {
+    // The year only where it changes, on the first month of it.
+    monthsBox.replaceChildren(...months.map((r, i) => {
+      const year = r.month.slice(0, 4);
+      const button = el('button', 'pick-month', monthShort(r.month));
+      button.type = 'button';
+      button.dataset.month = r.month;
+      button.setAttribute('aria-pressed', String(r.month === picked));
+      button.setAttribute('aria-label', monthName(r.month));
+      if (i > 0 && months[i - 1].month.slice(0, 4) !== year) button.prepend(el('span', 'year', year));
+      return button;
+    }));
+    const on = monthsBox.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (on) monthsBox.scrollLeft = on.offsetLeft - (monthsBox.clientWidth - on.offsetWidth) / 2;
+  }
+
+  function drawHero(r: Report) {
+    const hero = $('[data-hero]');
+    hero.classList.toggle('over', r.warnings.length > 0 || r.savedMinor < 0);
+    $('[data-month-name]').textContent = monthName(r.month);
+    $('[data-total]').textContent = rm(r.totalMinor).replace('RM', '');
+    const mark = sticker(r.changePct);
+    $('[data-change]').replaceChildren(...(mark ? [mark] : []));
+    const diff = r.prev ? r.totalMinor - r.prev.totalMinor : 0;
+    $('[data-vs]').textContent = !r.prev ? '' : diff === 0 ? `和${monthShort(r.prev.month)}一样` : `比${monthShort(r.prev.month)}${diff < 0 ? '少' : '多'} ${rm(Math.abs(diff))}`;
+
+    const warns = $('[data-warns]');
+    warns.hidden = r.warnings.length === 0;
+    warns.replaceChildren(...r.warnings.map((w) => el('li', '', `警告：${warningWords(w)}`)));
+
+    const split = paySplit(r);
+    const bar = $('[data-pay]');
+    bar.querySelector<HTMLElement>('.f')!.style.width = `${split.fixed}%`;
+    bar.querySelector<HTMLElement>('.d')!.style.width = `${split.daily}%`;
+    bar.setAttribute('aria-label', `到手 ${rm(r.incomeMinor)}：固定 ${rm(r.fixedMinor)}，日常 ${rm(r.dailyMinor)}，${r.savedMinor < 0 ? '超支' : '剩下'} ${rm(Math.abs(r.savedMinor))}`);
+    const key = (cls: string, words: string, sum: number) => withAll(el('li', cls), el('span', '', words), el('b', '', rm(sum)));
+    $('[data-keys]').replaceChildren(key('f', '固定', r.fixedMinor), key('d', '日常', r.dailyMinor), key('p', '到手', r.incomeMinor));
+
+    const stat = (cls: string, words: string, figure: string) => withAll(el('div', cls), el('dt', '', words), el('dd', '', figure));
+    $('[data-stats]').replaceChildren(
+      r.savedMinor < 0 ? stat('short', '超支', rm(-r.savedMinor)) : stat('saved', r.savedPct === null ? '剩下' : `剩下 ${r.savedPct}%`, rm(r.savedMinor)),
+      stat('', '日常每天', rm(r.dailyAvgMinor)),
+      stat('', '有花钱的天', `${r.spendDays} / ${r.days}`),
+      stat('', r.biggestDay ? `花最多，${dayName(r.biggestDay.date)}` : '花最多的一天', r.biggestDay ? rm(r.biggestDay.amountMinor) : '—'),
+    );
+  }
+
+  function drawWords(r: Report) {
+    const colours = new Map([...r.dropped, ...r.categories].map((c) => [c.name, c.color]));
+    $('[data-words]').hidden = !r.take;
+    $('[data-headline]').textContent = r.take?.headline ?? '';
+    const summary = $('[data-summary]');
+    summary.hidden = !r.summary;
+    summary.textContent = r.summary ?? '';
+    $('[data-points]').replaceChildren(...(r.take?.points ?? []).map((p) => withAll(el('li'), painted(el('span', 'dot'), colours.get(p.category ?? '')), el('span', '', p.text))));
+  }
+
+  /** A share of the month; a category that rounds to nothing was still paid for. */
+  const shareWords = (pct: number) => (pct < 1 ? '<1%' : `${pct}%`);
+
+  /** The ring of a month's categories, each slice in its own colour, its middle the share of the one on show. */
+  function ring(cats: (Look & { amountMinor: number })[], total: number, rest = cats[0]?.name) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 200 200');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', cats.map((c) => `${c.name} ${rm(c.amountMinor)}`).join('，'));
+    const angles = sliceAngles(cats.map((c) => c.amountMinor));
+    // On a radius of 88 drawn 16 wide: the gap between slices in degrees.
+    const gap = cats.length > 1 ? 3 : 0;
+    let at = 0;
+    const slices = cats.map((c, i) => {
+      const slice = document.createElementNS(NS, 'circle');
+      for (const [k, v] of Object.entries({ cx: 100, cy: 100, r: 88, pathLength: 360, 'stroke-dasharray': `${angles[i] - gap} 360`, 'stroke-dashoffset': -(at + gap / 2), transform: 'rotate(-90 100 100)' })) slice.setAttribute(k, String(v));
+      slice.style.setProperty('--c', c.color);
+      at += angles[i];
+      svg.append(slice);
+      return slice;
+    });
+    const figure = el('b');
+    const words = el('span');
+    const node = withAll(el('div', 'ring'), svg, withAll(el('div', 'mid'), figure, words));
+    /** Lights one category and says its share; `rest`'s when none is asked for. */
+    const show = (name: string | null) => {
+      const i = cats.findIndex((c) => c.name === (name ?? rest));
+      node.classList.toggle('picking', name !== null);
+      slices.forEach((s, j) => s.classList.toggle('on', j === i));
+      const c = cats[i];
+      figure.textContent = c && total ? shareWords(Math.round((c.amountMinor / total) * 100)) : '—';
+      words.textContent = c?.name ?? '没有';
+    };
+    show(null);
+    return { node, show };
+  }
+  /** A row lights its slice while it's pointed at or has the focus. */
+  function lights(row: HTMLElement, name: string, rings: ReturnType<typeof ring>[]) {
+    const on = () => rings.forEach((r) => r.show(name));
+    const off = () => rings.forEach((r) => r.show(null));
+    row.addEventListener('pointerenter', on);
+    row.addEventListener('pointerleave', off);
+    row.addEventListener('focusin', on);
+    row.addEventListener('focusout', off);
+  }
+
+  /** Every expense of one category in one month, largest first, the small ones behind a button. */
+  function itemList(title: string, items: Item[], name: string, cls: string) {
+    const mine = itemsOf(items, name);
+    const list = el('ul');
+    const line = (i: Item) => withAll(el('li'), el('span', 'on-day', `${Number(i.date.slice(8))}日`), el('span', 'what', i.note || name), el('b', '', rm(i.amountMinor)));
+    list.append(...mine.slice(0, LIST_FIRST).map(line));
+    const part = withAll(el('div', cls), withAll(el('h3'), el('span', '', title), el('span', 'n', `${mine.length} 笔`)), mine.length ? list : el('p', 'none', '没有'));
+    const rest = mine.slice(LIST_FIRST);
+    if (rest.length) {
+      const more = el('button', 'more', `还有 ${rest.length} 笔，共 ${rm(rest.reduce((sum, i) => sum + i.amountMinor, 0))}`);
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        const first = line(rest[0]);
+        first.tabIndex = -1;
+        list.append(first, ...rest.slice(1).map(line));
+        more.remove();
+        // The button is gone: the keyboard goes on from the first line it brought.
+        first.focus({ preventScroll: true });
+      });
+      part.append(more);
+    }
+    return part;
+  }
+
+  /** A category's row opens its lists under it, and closes them. */
+  function opens(button: HTMLButtonElement, row: HTMLElement, lists: () => HTMLElement) {
+    let open: HTMLElement | null = null;
+    button.type = 'button';
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      if (open) { open.remove(); open = null; } else { open = lists(); row.append(open); }
+      button.setAttribute('aria-expanded', String(!!open));
+    });
+  }
+
+  function drawOne(r: Report) {
+    const pie = ring(r.categories, r.totalMinor);
+    const rows = withAll(el('ul', 'cat-rows'), ...r.categories.map((c) => {
+      const button = withAll(el('button', 'cat'), icon(c.iconKey),
+        withAll(el('span', 'cat-name'), el('b', '', c.name), withAll(el('span', 'facts'), el('span', '', shareWords(c.sharePct)), withAll(el('span', 'count'), document.createTextNode(`${c.count} 笔`), el('span', 'chev')))),
+        r.prev ? (c.prevMinor === null ? el('span', 'sticker new', '新') : sticker(c.changePct)) : null,
+        el('b', 'amount', rm(c.amountMinor)));
+      const row = painted(withAll(el('li'), button), c.color);
+      // Its own name on top: the list is as wide as both columns, so the row over it may be a neighbour's.
+      opens(button, row, () => withAll(el('div', 'lists'), itemList(c.name, r.items, c.name, 'now')));
+      lights(button, c.name, [pie]);
+      return row;
+    }));
+    catsBox.replaceChildren(withAll(el('div', 'one'), pie.node, rows));
+  }
+
+  function drawCompare(r: Report) {
+    const prev = r.prev!;
+    const rows = compareRows(r);
+    // Both rings in the rows' order and on the same category, so the two read against each other.
+    const before = rows.filter((x) => x.before).map((x) => ({ ...x, amountMinor: x.before! }));
+    const biggest = r.categories[0]?.name;
+    const pies = [ring(before, prev.totalMinor, biggest), ring(r.categories, r.totalMinor, biggest)];
+    const side = (pie: ReturnType<typeof ring>, month: string, total: number, cls: string) => withAll(el('div', `side ${cls}`), pie.node, withAll(el('p'), el('span', '', monthShort(month)), el('b', '', rm(total))));
+    const most = Math.max(1, ...rows.map((x) => Math.max(x.now ?? 0, x.before ?? 0)));
+    const cell = (sum: number | null, cls: string) => {
+      const bar = withAll(el('span', 'bar'), el('i'));
+      (bar.firstChild as HTMLElement).style.width = `${((sum ?? 0) / most) * 100}%`;
+      return withAll(el('span', `cell ${cls}`), el('b', '', sum === null ? '—' : rm(sum)), bar);
+    };
+    const list = withAll(el('ul', 'cmp-rows'), ...rows.map((x) => {
+      const button = withAll(el('button', 'cmp'), icon(x.iconKey),
+        withAll(el('span', 'cat-name'), el('b', '', x.name), x.state === 'new' ? el('span', 'sticker new', '新') : x.state === 'gone' ? el('span', 'sticker flat', '没了') : sticker(x.pct)),
+        cell(x.before, 'before'), cell(x.now, 'now'), el('span', 'chev'));
+      const row = painted(withAll(el('li'), button), x.color);
+      opens(button, row, () => withAll(el('div', 'lists'), itemList(monthShort(prev.month), prev.items, x.name, 'before'), itemList(monthShort(r.month), r.items, x.name, 'now')));
+      lights(button, x.name, pies);
+      return row;
+    }));
+    const head = withAll(el('div', 'cmp-head'), el('span', '', monthShort(prev.month)), el('span', '', monthShort(r.month)));
+    catsBox.replaceChildren(withAll(el('div', 'two'), withAll(el('div', 'sides'), side(pies[0], prev.month, prev.totalMinor, 'before'), side(pies[1], r.month, r.totalMinor, 'now')), withAll(el('div'), head, list)));
+  }
+
+  function drawCats(r: Report) {
+    view.hidden = !r.prev;
+    const on = comparing && !!r.prev;
+    const [one, two] = view.querySelectorAll('button');
+    one.textContent = monthShort(r.month);
+    two.textContent = r.prev ? `对比${monthShort(r.prev.month)}` : '';
+    one.setAttribute('aria-selected', String(!on));
+    two.setAttribute('aria-selected', String(on));
+    if (on) drawCompare(r); else drawOne(r);
+  }
+
+  function drawCards(r: Report) {
+    const rowOf = (colour: string | undefined, what: string, sum: number, facts: string[]) => withAll(el('li'),
+      withAll(el('b', 'what'), colour ? painted(el('span', 'dot'), colour) : null, document.createTextNode(what)), el('b', 'amount', rm(sum)), withAll(el('span', 'facts'), ...facts.map((f) => el('span', '', f))));
+    const none = (words: string) => el('li', 'none', words);
+    $('[data-top]').replaceChildren(...(r.top.length ? r.top.map((t) => rowOf(t.color, t.note || t.category, t.amountMinor, [dayName(t.date), t.category])) : [none('这个月只有固定开销')]));
+    $('[data-repeats]').replaceChildren(...(r.repeats.length ? r.repeats.map((x) => rowOf(undefined, x.note, x.totalMinor, [`${x.count} 次`, `${x.days} 天`])) : [none('没有重复 3 次以上的')]));
+
+    const bars = monthBars(months);
+    const most = Math.max(r.incomeMinor, ...bars.map((b) => b.total));
+    const trend = $('[data-trend]');
+    trend.setAttribute('aria-label', bars.map((b) => `${monthName(b.id)} ${rm(b.total)}`).join('，'));
+    const pay = withAll(el('div', 'pay-line'), el('span', '', `到手 ${rmShort(r.incomeMinor)}`));
+    const plot = withAll(el('div', 'plot'), pay, ...bars.map((b) => {
+      const column = el('div', `col${b.id === r.month ? ' on' : ''}${b.report ? '' : ' faint'}`);
+      const stack = withAll(el('div', 'stack'), el('i', 'd'), el('i', 'f'));
+      stack.style.height = `${(b.total / most) * 100}%`;
+      (stack.lastChild as HTMLElement).style.height = `${b.total ? (b.fixed / b.total) * 100 : 0}%`;
+      stack.prepend(el('span', 'sum-of', rmShort(b.total)));
+      return withAll(column, withAll(el('div', 'rise'), stack), el('span', 'of', monthShort(b.id)));
+    }));
+    plot.style.setProperty('--pay', String(r.incomeMinor / most));
+    trend.replaceChildren(plot);
+  }
+
+  function draw(swap = false) {
+    const r = months.find((m) => m.month === picked) ?? months[months.length - 1];
+    if (!r) return;
+    picked = r.month;
+    drawMonths();
+    drawHero(r);
+    drawWords(r);
+    drawCats(r);
+    drawCards(r);
+    $('[data-foot]').textContent = [r.dataNote?.replace(/。$/, ''), r.source ? `数字来自 ${r.source.backupAt.slice(0, 16).replace('T', ' ')} 的备份。` : ''].filter(Boolean).join('。');
+    if (swap) {
+      for (const node of box.querySelectorAll<HTMLElement>('.sum, .words > *, .cats-body')) {
+        node.classList.remove('swap');
+        void node.offsetWidth;
+        node.classList.add('swap');
+      }
+    }
+  }
+
+  async function load() {
+    if (!draftPass()) return showGate('Log in first: open the palette and type /login.');
+    if (!months.length) { lede.hidden = false; sayWaiting(lede, 'Loading'); }
+    let got: { months: Report[] };
+    try {
+      got = await draftCall<{ months: Report[] }>('/api/expenses');
+    } catch (error) {
+      loadedAt = Date.now();
+      const out = (error as { status?: number }).status === 401;
+      // A network gone for a moment leaves the months on show as they are; only a login that ran out takes them away.
+      if (months.length && !out) return;
+      return showGate(out ? 'The login ran out: open the palette and type /login again.' : (error as Error).message);
+    }
+    loadedAt = Date.now();
+    refreshLevel();
+    if (!got.months.length) return showGate('No month has come from the laptop yet.');
+    gate.hidden = true;
+    lede.hidden = true;
+    box.hidden = false;
+    const fresh = JSON.stringify(got.months);
+    if (fresh === kept) return;
+    kept = fresh;
+    months = got.months;
+    draw();
+  }
+
+  monthsBox.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button[data-month]');
+    if (!button || button.dataset.month === picked) return;
+    picked = button.dataset.month!;
+    draw(true);
+    monthsBox.querySelector<HTMLButtonElement>(`[data-month="${picked}"]`)?.focus({ preventScroll: true });
+  });
+  view.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button[data-compare]');
+    if (!button || (button.dataset.compare === 'yes') === comparing) return;
+    comparing = button.dataset.compare === 'yes';
+    const r = months.find((m) => m.month === picked);
+    if (r) drawCats(r);
+  });
+  edgeFade(monthsBox, 'x');
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - loadedAt > 60_000) load(); });
+  // A login in the palette (SearchDialog) draws the months at once.
+  document.addEventListener('now-login', () => load());
+
+  load();
+</script>
+
+<style>
+  .report { display: grid; gap: var(--space-5); }
+  .report[hidden] { display: none; }
+  .lanes { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--space-5); }
+  .lanes:has(> .words[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .words[hidden] { display: none; }
+  /* Money keeps the font's own spacing: its level figures (tabular-nums) leave gaps round the comma and the point, and
+     amounts that end in two decimals line up on the right well enough. */
+
+  /* The month's total is the tab's one hero. A limit passed, or more spent than earned, lights the pane red from its
+     top as the board's panes with a state are; otherwise it stays unlit. */
+  .hero { --lit: transparent; display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-6); }
+  .hero.over { --lit: var(--dash-bad); border-top-color: color-mix(in srgb, var(--lit) 70%, transparent); }
+  .hero::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--lit) 36%, transparent), color-mix(in srgb, var(--lit) 8%, transparent) 9rem, transparent 15rem); }
+  .months { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .months :global(.pick-month) { flex: none; display: inline-flex; gap: var(--space-2); align-items: center; min-height: 44px; padding: 0 var(--space-4); border: var(--hairline) solid var(--dg-glass-edge); border-radius: var(--radius-md); background: var(--dg-well); color: var(--muted);
+    font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--motion-quick) ease, border-color var(--motion-quick) ease, background-color var(--motion-quick) ease; }
+  .months :global(.pick-month[aria-pressed='true']) { border-color: color-mix(in srgb, var(--ink) 55%, transparent); background: color-mix(in srgb, var(--ink) 20%, var(--dg-well)); color: var(--ink); }
+  .months :global(.pick-month:focus-visible) { outline-offset: -3px; }
+  .months :global(.year) { color: var(--muted); font-size: var(--text-sm); font-weight: 650; }
+  @media (hover: hover) { .months :global(.pick-month:hover) { border-color: color-mix(in srgb, var(--ink) 32%, transparent); color: var(--ink); } }
+
+  .month { margin: 0; font-size: var(--text-md); font-weight: 750; }
+  .total { margin: var(--space-2) 0 0; font-size: clamp(3.25rem, 6vw, 5.5rem); font-weight: 900; line-height: 1; letter-spacing: -0.03em; white-space: nowrap; }
+  .rm { margin-right: 0.18em; color: var(--muted); font-size: 0.4em; font-weight: 750; letter-spacing: 0; }
+  .vs { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; min-height: 1.75rem; margin: var(--space-3) 0 0; color: var(--muted); font-size: var(--text-md); }
+
+  /* A change: up is red, down green, as spending goes; new and gone have no good or bad. */
+  .report :global(.sticker) { --s: var(--muted); padding: 0.125rem var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--s) 18%, var(--dg-well)); color: color-mix(in srgb, var(--s) 80%, var(--ink)); font-size: var(--text-sm); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .report :global(.sticker.up) { --s: var(--dash-bad); }
+  .report :global(.sticker.down) { --s: var(--dash-ok); }
+  .report :global(.sticker.new) { --s: var(--dg-sched-3); }
+
+  .warns { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+  .warns[hidden] { display: none; }
+  .warns :global(li) { padding: var(--space-3) var(--space-4); border: var(--hairline) solid color-mix(in srgb, var(--dash-bad) 60%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--dash-bad) 22%, var(--dg-well)); color: var(--ink); font-size: var(--text-base); font-weight: 750; text-wrap: pretty; }
+
+  /* The pay: what's fixed, what went day to day, and the rest left dark. */
+  .pay { display: grid; gap: var(--space-3); margin-top: auto; }
+  .pay-bar { display: flex; height: 12px; overflow: hidden; border-radius: var(--radius-pill); background: var(--dg-cell-off); }
+  .f { --k: var(--dg-sched-3); }
+  .d { --k: var(--dg-sched-1); }
+  .pay-bar i { background: var(--k); }
+  .keys { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--text-sm); }
+  .keys :global(li) { display: inline-flex; gap: var(--space-2); align-items: center; }
+  .keys :global(li.f) { --k: var(--dg-sched-3); }
+  .keys :global(li.d) { --k: var(--dg-sched-1); }
+  .keys :global(li.p) { margin-left: auto; }
+  .keys :global(li:not(.p)::before) { content: ''; width: 10px; height: 10px; border-radius: var(--radius-2xs); background: var(--k); }
+  .keys :global(b) { color: var(--ink); font-weight: 750; }
+  .stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: var(--space-4); margin: 0; padding-top: var(--space-4); border-top: var(--hairline) solid var(--rule); }
+  .stats :global(div) { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+  .stats :global(dt) { color: var(--muted); font-size: var(--text-sm); }
+  .stats :global(dd) { margin: 0; font-size: var(--text-lg); font-weight: 900; }
+  .stats :global(.saved dd) { color: var(--dash-ok); }
+  .stats :global(.short dd) { color: color-mix(in srgb, var(--dash-bad) 80%, var(--ink)); }
+
+  /* What the month means: the headline, the summary written after Jack explained it, and the points. */
+  .words { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); }
+  .headline { margin: 0; font-size: var(--text-xl); font-weight: 900; line-height: 1.3; letter-spacing: -0.01em; }
+  .summary { margin: 0; font-size: var(--text-md); line-height: 1.7; text-wrap: pretty; }
+  .summary[hidden] { display: none; }
+  .points { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--muted); }
+  .points :global(li) { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: var(--space-3); text-wrap: pretty; }
+  .points :global(.dot) { margin-top: 0.5em; }
+  /* Without a summary the points say it all, so they read as one. */
+  .summary[hidden] + .points { color: var(--ink); font-size: var(--text-md); }
+  .report :global(.dot) { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--dg-dim)); }
+
+  .cats { padding-bottom: var(--space-5); }
+  .cats-top { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; justify-content: space-between; padding-bottom: var(--space-3); border-bottom: var(--hairline) solid var(--rule); }
+  .cats-top .sec-h { padding-bottom: 0; border-bottom: 0; }
+  .cats-top .switch { border-color: var(--dg-glass-edge); background: var(--dg-well); }
+  .cats-top .switch[hidden] { display: none; }
+  .cats-body { padding-top: var(--space-5); }
+
+  .cats :global(.ring) { position: relative; width: 100%; max-width: 15rem; aspect-ratio: 1; }
+  .cats :global(.ring svg) { display: block; width: 100%; height: 100%; overflow: visible; }
+  .cats :global(.ring circle) { fill: none; stroke: var(--c); stroke-width: 16; transition: opacity var(--motion-quick) ease; }
+  .cats :global(.ring.picking circle:not(.on)) { opacity: 0.28; }
+  .cats :global(.mid) { position: absolute; inset: 18%; display: grid; place-content: center; text-align: center; }
+  .cats :global(.mid b) { font-size: var(--text-xl); font-weight: 900; line-height: 1.1; }
+  .cats :global(.mid span) { color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .cats :global(.tile) { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--c) 24%, var(--dg-well)); }
+  .report :global(.facts) { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); }
+
+  .cats :global(.one) { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-7); align-items: start; }
+  /* An opened list runs under the whole pair of rows; dense, so the right-hand row keeps its place beside the left. */
+  .cats :global(.cat-rows) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 0 var(--space-6); margin: 0; padding: 0; list-style: none; }
+  .cats :global(.cat-rows > li) { display: contents; }
+  .cats :global(.cat-rows .lists) { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); margin-top: var(--space-2); }
+  .cats :global(.cat-rows .lists ul) { columns: 2; column-gap: var(--space-6); }
+  .cats :global(.cat-rows .lists li) { break-inside: avoid; }
+  /* A row that opens is a button, lit in its category's colour under the pointer. */
+  .cats :global(:is(.cat, .cmp)) { border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--motion-quick) ease; }
+  .cats :global(:is(.cat, .cmp):focus-visible) { outline-offset: -2px; }
+  @media (hover: hover) { .cats :global(:is(.cat, .cmp):hover) { background: color-mix(in srgb, var(--c) 14%, var(--dg-well)); } }
+  .cats :global(.cat) { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto 7rem; gap: var(--space-3); align-items: center; margin-inline: calc(-1 * var(--space-2)); padding: var(--space-2); }
+  .cats :global(.count) { display: inline-flex; gap: var(--space-2); align-items: center; }
+  .cats :global(.cat > .amount) { grid-column: 4; }
+  .cats :global(.cat-name) { min-width: 0; }
+  .cats :global(.cat-name b) { display: block; font-size: var(--text-md); font-weight: 800; line-height: 1.3; }
+  .cats :global(.amount) { font-size: var(--text-md); font-weight: 800; text-align: right; }
+
+  .cats :global(.two) { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .cats :global(.sides) { display: grid; gap: var(--space-5); }
+  .cats :global(.side .mid b) { font-size: var(--text-lg); }
+  .cats :global(.side p) { display: flex; gap: var(--space-2); align-items: baseline; justify-content: center; margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-sm); }
+  .cats :global(.side p b) { color: var(--ink); font-size: var(--text-base); font-weight: 800; }
+  .cats :global(.side.before svg) { opacity: 0.6; }
+  .cats :global(.cmp), .cats :global(.cmp-head) { display: grid; grid-template-columns: 42px minmax(0, 1fr) repeat(2, minmax(0, 11rem)) 14px; gap: var(--space-4); align-items: center; width: 100%; padding: var(--space-2); }
+  .cats :global(.cmp-head) { padding-block: 0 var(--space-2); color: var(--muted); font-size: var(--text-sm); font-weight: 700; text-align: right; }
+  .cats :global(.cmp-head span:first-child) { grid-column: 3; }
+  .cats :global(.cmp-rows) { margin: 0; padding: 0; list-style: none; }
+  .cats :global(.cmp-rows > li) { border-top: var(--hairline) solid var(--rule); }
+  .cats :global(.cmp) { min-height: 60px; }
+  .cats :global(.cmp .cat-name) { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: center; }
+  .cats :global(.cell) { display: grid; gap: 6px; justify-items: end; }
+  .cats :global(.cell b) { font-size: var(--text-base); font-weight: 800; }
+  .cats :global(.cell.before b) { color: var(--muted); font-weight: 650; }
+  .cats :global(.bar) { display: flex; justify-content: flex-end; width: 100%; height: 5px; overflow: hidden; border-radius: var(--radius-pill); background: var(--dg-cell-off); }
+  .cats :global(.bar i) { border-radius: var(--radius-pill); background: var(--c); }
+  .cats :global(.cell.before .bar i) { opacity: 0.55; }
+  .cats :global(.chev) { justify-self: center; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+  .cats :global([aria-expanded='true'] .chev) { transform: translateY(2px) rotate(225deg); }
+
+  /* A category opened: its expenses (the two months' side by side when comparing), in a darker well so they read as
+     inside the row. */
+  .cats :global(.lists) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); align-items: start; margin: 0 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-md); background: var(--dg-well); }
+  .cats :global(.lists h3) { display: flex; gap: var(--space-3); align-items: baseline; margin: 0 0 var(--space-2); font-size: var(--text-base); font-weight: 800; }
+  .cats :global(.lists .n) { color: var(--muted); font-size: var(--text-sm); font-weight: 650; }
+  .cats :global(.lists ul) { margin: 0; padding: 0; list-style: none; }
+  .cats :global(.lists li) { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; gap: var(--space-2); padding: var(--space-2) 0; border-top: var(--hairline) solid var(--rule); font-size: var(--text-ui); outline: none; }
+  .cats :global(.lists .what) { overflow-wrap: anywhere; }
+  .cats :global(.lists .on-day) { color: var(--muted); }
+  .report :global(.none) { margin: 0; color: var(--muted); }
+  .cats :global(.more) { width: 100%; min-height: 44px; margin-top: var(--space-2); border: var(--hairline) solid var(--dg-glass-edge); border-radius: var(--radius-md); background: none; color: var(--muted); font: inherit; font-size: var(--text-ui); font-weight: 750; cursor: pointer; transition: color var(--motion-quick) ease, border-color var(--motion-quick) ease; }
+  @media (hover: hover) { .cats :global(.more:hover) { border-color: color-mix(in srgb, var(--ink) 32%, transparent); color: var(--ink); } }
+
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
+  .card { display: flex; flex-direction: column; }
+  .rows { margin: 0; padding: 0; list-style: none; }
+  .rows :global(li:not(.none)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-4); padding: var(--space-3) 0; border-top: var(--hairline) solid var(--rule); }
+  .rows :global(li:first-child) { border-top: 0; }
+  .rows :global(li.none) { padding: var(--space-4) 0; }
+  .rows :global(.what) { display: flex; gap: var(--space-2); align-items: baseline; font-weight: 750; overflow-wrap: anywhere; }
+  .rows :global(.amount) { font-weight: 800; }
+  .rows :global(.facts) { grid-column: 1 / -1; }
+
+  /* Every month's bar against the pay, the month on show at full strength. */
+  .trend { flex: 1; display: grid; min-height: 15rem; padding: var(--space-4) 0 var(--space-3); }
+  .trend :global(.plot) { position: relative; display: flex; gap: var(--space-3); justify-content: space-around; padding-top: 1.75rem; }
+  .trend :global(.col) { flex: 1; display: flex; flex-direction: column; gap: var(--space-2); align-items: center; max-width: 4.5rem; color: var(--muted); font-size: var(--text-sm); }
+  .trend :global(.rise) { flex: 1; display: flex; align-items: flex-end; width: min(100%, 2.75rem); }
+  .trend :global(.stack) { position: relative; display: flex; flex-direction: column; justify-content: flex-end; width: 100%; }
+  .trend :global(.stack i) { background: color-mix(in srgb, var(--k) 45%, transparent); }
+  .trend :global(.stack .d) { --k: var(--dg-sched-1); flex: 1; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+  .trend :global(.stack .f) { --k: var(--dg-sched-3); }
+  .trend :global(.sum-of) { position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; font-weight: 750; white-space: nowrap; }
+  .trend :global(.col.on) { color: var(--ink); font-weight: 800; }
+  .trend :global(.col.on .stack i) { background: var(--k); }
+  .trend :global(.pay-line) { position: absolute; inset: 1.75rem 0 1.75rem; pointer-events: none; }
+  .trend :global(.pay-line::before) { content: ''; position: absolute; right: 0; bottom: calc(var(--pay) * 100%); left: 0; border-top: var(--hairline) dashed var(--dg-dim); }
+  .trend :global(.pay-line span) { position: absolute; right: 0; bottom: calc(var(--pay) * 100% + 4px); color: var(--muted); font-size: var(--text-xs); }
+  .foot { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+
+  /* A picked month's words fade in, answering the pick. */
+  @media (prefers-reduced-motion: no-preference) {
+    .report :global(.swap), .cats :global(.lists) { animation: exp-in var(--motion-soft) var(--ease-out); }
+    .cats :global(.chev) { transition: transform var(--motion-quick) var(--ease-out); }
+    .months :global(.pick-month) { transition: color var(--motion-quick) ease, border-color var(--motion-quick) ease, background-color var(--motion-quick) ease, scale var(--motion-soft) var(--ease-release); }
+    .months :global(.pick-month:active) { scale: 0.95; transition-duration: var(--motion-press); }
+  }
+  @keyframes exp-in { from { opacity: 0; translate: 0 4px; } }
+
+  @media (max-width: 1099px) {
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cards > :last-child { grid-column: 1 / -1; }
+    .cats :global(.cat-rows) { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 899px) {
+    .lanes { grid-template-columns: minmax(0, 1fr); }
+    .cats :global(.two) { grid-template-columns: minmax(0, 1fr); }
+    .cats :global(.sides) { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 26rem; margin-inline: auto; width: 100%; }
+  }
+  @media (max-width: 719px) {
+    .hero, .words { padding: var(--space-5); }
+    .total { font-size: clamp(2.75rem, 14vw, 4rem); }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .keys :global(li.p) { flex-basis: 100%; justify-content: space-between; }
+    .cards { grid-template-columns: minmax(0, 1fr); }
+    .cats :global(.one) { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+    .cats :global(.one .ring) { max-width: 13rem; margin-inline: auto; }
+    /* No room for the name, the change and the amount on one line: the change goes under the amount. */
+    .cats :global(.cat) { grid-template-columns: 34px minmax(0, 1fr) auto; row-gap: 2px; }
+    .cats :global(.cat > :is(.tile, .cat-name)) { grid-row: 1 / 3; }
+    .cats :global(.cat > .amount) { grid-row: 1; grid-column: 3; }
+    .cats :global(.cat > .sticker) { grid-row: 2; grid-column: 3; justify-self: end; }
+    .cats :global(.tile) { width: 34px; height: 34px; }
+    .cats :global(.tile img) { width: 21px; height: 21px; }
+    /* A compared category on two lines: its name, then the two months' amounts. */
+    .cats :global(.cmp) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-5); padding: var(--space-3) 0; }
+    .cats :global(.cmp .tile) { grid-area: 1 / 1; }
+    .cats :global(.cmp .cat-name) { grid-area: 1 / 1 / 2 / 3; padding-left: calc(34px + var(--space-3)); padding-right: var(--space-5); }
+    .cats :global(.cmp .chev) { grid-area: 1 / 2; justify-self: end; margin-right: 4px; }
+    .cats :global(.cmp-head) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); padding-inline: 0; }
+    .cats :global(.cmp-head span:first-child) { grid-column: auto; }
+    .cats :global(.lists) { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); padding: var(--space-4); }
+    .cats :global(.cat-rows .lists ul) { columns: auto; }
+  }
+</style>

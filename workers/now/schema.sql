@@ -54,3 +54,11 @@ CREATE TABLE IF NOT EXISTS dashboard (
   snapshot TEXT NOT NULL,
   made_at INTEGER NOT NULL
 );
+
+-- Jack's monthly expenses reports (expenses.js) for the dashboard's Expenses tab: one row per month, the report as
+-- JSON and when it was pushed, in milliseconds. Pushing a month again replaces it.
+CREATE TABLE IF NOT EXISTS expense_months (
+  month TEXT PRIMARY KEY,
+  report TEXT NOT NULL,
+  pushed_at INTEGER NOT NULL
+);
