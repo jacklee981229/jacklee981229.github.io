@@ -11,7 +11,7 @@ const good = {
   prev: { month: '2031-01', totalMinor: 200, fixedMinor: 100, dailyMinor: 100, count: 1, items: [{ date: '2031-01-05', note: 'Test tea', category: 'Tea', amountMinor: 200 }] },
   categories: [{ ...look, name: 'Tea', amountMinor: 400, count: 2, sharePct: 100, prevMinor: 200, changePct: 100 }],
   dropped: [], top: [{ date: '2031-02-03', note: ' Test kettle ', category: 'Tea', color: '#12AB34', amountMinor: 300 }], repeats: [],
-  items: [{ date: '2031-02-03', note: 'Test kettle', category: 'Tea', amountMinor: 300 }, { date: '2031-02-01', note: 'Test rent', category: 'Tea', amountMinor: 100 }],
+  items: [{ date: '2031-02-03', note: 'Test kettle', category: 'Tea', amountMinor: 300 }, { date: '2031-02-01', note: 'Test rent', category: 'Tea', amountMinor: 100, fixed: true }],
   warnings: [{ label: 'Kites', amountMinor: 300, limitMinor: 200 }],
   take: { headline: 'Test headline', points: [{ text: 'Test point', category: null }] }, summary: 'Test summary',
   source: { backupAt: '2031-03-01T00:10+08:00', backupCount: 3 },
@@ -44,6 +44,7 @@ test('a good month is kept, and read back oldest first', async () => {
   assert.deepEqual(months.map((m) => m.month), ['2031-01', '2031-02']);
   assert.equal(months[1].top[0].note, 'Test kettle');
   assert.equal(months[1].summary, 'Test summary');
+  assert.deepEqual(months[1].items.map((i) => i.fixed), [undefined, true]);
 });
 
 test('the same month again replaces it', async () => {

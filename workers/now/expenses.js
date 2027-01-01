@@ -59,6 +59,7 @@ function items(v, what, month, total) {
     note: text(i.note, `A note in ${what}`),
     category: text(i.category, `A category in ${what}`),
     amountMinor: whole(i.amountMinor, `An amount in ${what}`),
+    ...(i.fixed === true ? { fixed: true } : {}),
   }));
   need(rows.every((i) => i.date.startsWith(`${month}-`)), `${what} holds a day outside ${month}.`);
   need(rows.reduce((sum, i) => sum + i.amountMinor, 0) === total, `${what} doesn't add up to the total.`);

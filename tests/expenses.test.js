@@ -1,7 +1,7 @@
 // The sums behind the dashboard's Expenses tab (src/lib/expenses.js). Made-up months only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEAST_SLICE, change, compareRows, dayName, itemsOf, monthBars, monthName, paySplit, rm, rmShort, sliceAngles, warningWords } from '../src/lib/expenses.js';
+import { LEAST_SLICE, beyondHabit, change, compareRows, dayItems, dayName, habitItems, itemsOf, monthBars, monthName, paySplit, rm, rmShort, sliceAngles, warningWords } from '../src/lib/expenses.js';
 
 test('sen become RM with two decimals, never through a fraction', () => {
   assert.equal(rm(123450), 'RM1,234.50');
@@ -56,6 +56,15 @@ test("a category's list holds only its own expenses", () => {
   const items = [{ date: '2031-02-01', note: 'a', category: 'Tea', amountMinor: 2 }, { date: '2031-02-01', note: 'b', category: 'Kites', amountMinor: 1 }];
   assert.deepEqual(itemsOf(items, 'Tea').map((i) => i.note), ['a']);
   assert.deepEqual(itemsOf(items, 'Maps'), []);
+});
+
+test("a habit's expenses are found by the words before the dash, newest first, without the fixed ones", () => {
+  const item = (date, note, more = {}) => ({ date, note, category: 'Tea', amountMinor: 1, ...more });
+  const items = [item('2031-02-03', 'Kites - Red'), item('2031-02-09', 'kites'), item('2031-02-05', 'Kites -'), item('2031-02-04', 'Kitesurf - Red'), item('2031-02-06', 'Kites - Club', { fixed: true })];
+  assert.deepEqual(habitItems(items, 'Kites').map((i) => i.date), ['2031-02-09', '2031-02-05', '2031-02-03']);
+  assert.deepEqual(['Kites - Red - Big', 'Kites', 'Kites -'].map(beyondHabit), ['Red - Big', 'Kites', 'Kites -']);
+  assert.deepEqual(dayItems(items, '2031-02-06'), []);
+  assert.deepEqual(dayItems(items, '2031-02-04').map((i) => i.note), ['Kitesurf - Red']);
 });
 
 test('the chart starts with the month before the first report, and keeps the newest', () => {

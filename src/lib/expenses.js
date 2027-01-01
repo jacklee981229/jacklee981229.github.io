@@ -3,7 +3,7 @@
 // shop or an amount. Money is in integer sen; only rm() and rmShort() turn it into words.
 
 /** @typedef {{ name: string, iconKey: string, color: string, amountMinor: number, count: number, sharePct: number, prevMinor: number | null, changePct: number | null }} Category */
-/** @typedef {{ date: string, note: string, category: string, amountMinor: number }} Item */
+/** @typedef {{ date: string, note: string, category: string, amountMinor: number, fixed?: boolean }} Item */
 
 /** RM1,234.50 @param {number} sen */
 export function rm(sen) {
@@ -64,6 +64,16 @@ export const compareRows = (r) => [
 
 /** One category's expenses, largest first, as the laptop sends them. @param {Item[]} items @param {string} name */
 export const itemsOf = (items, name) => items.filter((i) => i.category === name);
+
+/** What a note calls its shop or app: the words before the first " - ", as the laptop's repeat_key groups them.
+ *  @param {string} note */
+const habitOf = (note) => note.split(/ - | -$/)[0].trim();
+/** The expenses behind a habit, newest first; the fixed ones aren't habits. @param {Item[]} items @param {string} habit */
+export const habitItems = (items, habit) => items.filter((i) => !i.fixed && habitOf(i.note).toLowerCase() === habit.toLowerCase()).sort((a, b) => b.date.localeCompare(a.date));
+/** What an expense of a habit says beyond the habit's name, which its list already carries. @param {string} note */
+export const beyondHabit = (note) => note.slice(habitOf(note).length).replace(/^ -\s*/, '').trim() || note;
+/** A day's expenses, largest first as they come; the fixed ones aren't the day's doing. @param {Item[]} items @param {string} day */
+export const dayItems = (items, day) => items.filter((i) => !i.fixed && i.date === day);
 
 /** The bars of the months chart: every report's month, plus the month before the first, which has no report of its own.
  *  @param {any[]} reports oldest first @param {number} [most] */
